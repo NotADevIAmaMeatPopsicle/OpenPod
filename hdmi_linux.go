@@ -378,6 +378,7 @@ func (h *HDMIManager) ServeMJPEG(w http.ResponseWriter, r *http.Request) {
 	}()
 
 	ctx := r.Context()
+	rc := http.NewResponseController(w)
 	for {
 		select {
 		case <-ctx.Done():
@@ -386,6 +387,7 @@ func (h *HDMIManager) ServeMJPEG(w http.ResponseWriter, r *http.Request) {
 			if !ok {
 				return
 			}
+			_ = rc.SetWriteDeadline(time.Now().Add(3 * time.Second))
 			_, err := fmt.Fprintf(w, "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n", len(jpg))
 			if err != nil {
 				return

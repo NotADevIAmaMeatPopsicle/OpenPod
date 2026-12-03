@@ -152,25 +152,26 @@ func GenerateQRSVG(text string) string {
 	// Dark module
 	setFunc(8, size-8, true)
 
-	// Reserve format info (ECC L = 01, Mask 0 = 000 -> format bits 111011111000100)
+	// Format info for ECC L (01) + Mask 0 (000) -> 15-bit format word 0x77c4 (bit 14 = MSB, bit 0 = LSB)
 	const fmtBits = 0x77c4
+	fbit := func(pos int) bool { return ((fmtBits >> pos) & 1) != 0 }
+	// Top-left around finder: row 8 left->right (bits 14..7), col 8 bottom->top (bits 6..0)
 	for i := 0; i < 6; i++ {
-		bit := ((fmtBits >> (14 - i)) & 1) != 0
-		setFunc(8, i, bit)
-		setFunc(size-1-i, 8, bit)
+		setFunc(i, 8, fbit(14-i))
 	}
-	setFunc(8, 7, ((fmtBits>>8)&1) != 0)
-	setFunc(8, 8, ((fmtBits>>7)&1) != 0)
-	setFunc(7, 8, ((fmtBits>>6)&1) != 0)
+	setFunc(7, 8, fbit(8))
+	setFunc(8, 8, fbit(7))
+	setFunc(8, 7, fbit(6))
 	for i := 0; i < 6; i++ {
-		bit := ((fmtBits >> (5 - i)) & 1) != 0
-		setFunc(5-i, 8, bit)
-		setFunc(8, size-6+i, bit)
+		setFunc(8, 5-i, fbit(5-i))
 	}
-	// Also set (8, size-7) and (size-7, 8)
-	setFunc(size-7, 8, ((fmtBits>>8)&1) != 0)
-	setFunc(size-8, 8, ((fmtBits>>7)&1) != 0)
-	setFunc(8, size-7, ((fmtBits>>6)&1) != 0)
+	// Bottom-left col 8 bottom->top (bits 14..8) and top-right row 8 left->right (bits 7..0)
+	for i := 0; i < 7; i++ {
+		setFunc(8, size-1-i, fbit(14-i))
+	}
+	for i := 0; i < 8; i++ {
+		setFunc(size-8+i, 8, fbit(7-i))
+	}
 
 	// Place data bits (zigzag) with Mask 0: (x+y)%2 == 0
 	bitIdx := 0
@@ -206,7 +207,7 @@ func GenerateQRSVG(text string) string {
 	}
 
 	var sb strings.Builder
-	const quiet = 2
+	const quiet = 4
 	vb := size + quiet*2
 	fmt.Fprintf(&sb, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %d %d" shape-rendering="crispEdges">`, vb, vb)
 	fmt.Fprintf(&sb, `<rect width="%d" height="%d" fill="#ffffff"/>`, vb, vb)

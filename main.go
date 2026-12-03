@@ -535,6 +535,8 @@ func (h *Hub) handleAPI(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			var next Config
 			if err := json.NewDecoder(r.Body).Decode(&next); err == nil {
+				var calChanged bool
+				var newCal, newHdmiMode string
 				h.mu.Lock()
 				if next.RoomName != "" {
 					h.cfg.RoomName = next.RoomName
@@ -545,13 +547,14 @@ func (h *Hub) handleAPI(w http.ResponseWriter, r *http.Request) {
 				}
 				if next.CalendarURL != h.cfg.CalendarURL {
 					h.cfg.CalendarURL = next.CalendarURL
-					h.cal.SetURL(next.CalendarURL)
+					calChanged = true
+					newCal = next.CalendarURL
 				}
 				h.cfg.ModerationEnabled = next.ModerationEnabled
 				h.cfg.Locked = next.Locked
 				if next.HDMIMode != "" {
 					h.cfg.HDMIMode = next.HDMIMode
-					h.hdmi.SetMode(next.HDMIMode)
+					newHdmiMode = next.HDMIMode
 				}
 				if next.MQTTBroker != "" {
 					h.cfg.MQTTBroker = next.MQTTBroker
@@ -561,6 +564,12 @@ func (h *Hub) handleAPI(w http.ResponseWriter, r *http.Request) {
 				}
 				h.saveConfigLocked()
 				h.mu.Unlock()
+				if calChanged {
+					h.cal.SetURL(newCal)
+				}
+				if newHdmiMode != "" {
+					h.hdmi.SetMode(newHdmiMode)
+				}
 				h.broadcastState()
 			}
 		}
@@ -668,7 +677,7 @@ func main() {
 		hub.mqtt = NewMQTTBridge(hub.cfg.MQTTBroker, hub.cfg.MQTTUser, hub.cfg.MQTTPass, host, hub.cfg.RoomName)
 	}
 	hub.hdmi = NewHDMIManager(func(st HDMIStatus) {
-		hub.broadcastState()
+		go hub.broadcastState()
 		if st.Locked {
 			go func() { _ = cecPowerOn() }()
 		}

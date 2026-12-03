@@ -125,7 +125,7 @@ func (f *Fleet) proxyAction(podURL, action, val string) error {
 
 func main() {
 	addr := flag.String("listen", ":8090", "Fleet controller HTTP listen address")
-	podsFlag := flag.String("pods", "", "Comma-separated Pod base URLs (e.g. http://192.168.87.32:8080)")
+	podsFlag := flag.String("pods", "", "Comma-separated Pod base URLs (e.g. http://192.168.1.50:8080)")
 	cfg := flag.String("config", "fleet-pods.json", "Path to saved Pod URL list")
 	flag.Parse()
 

@@ -29,45 +29,63 @@
     </div>
 
     <div id="controlsBox" style="display:none;flex-direction:column;gap:14px">
-      <div class="row">
-        <button class="btn btn-primary" id="btnShare" style="flex:1">Share Screen (WebRTC)</button>
-        <button class="btn btn-danger" id="btnStop" style="display:none;flex:1">Stop Sharing</button>
-      </div>
+      <div class="join-grid">
+        <div class="join-col">
+          <div class="row">
+            <button class="btn btn-primary" id="btnShare" style="flex:1">Share Screen (WebRTC)</button>
+            <button class="btn btn-danger" id="btnStop" style="display:none;flex:1">Stop Sharing</button>
+          </div>
 
-      <div class="field">
-        <label>Touchless Markup (Draw here to annotate the TV screen)</label>
-        <canvas id="drawPad"></canvas>
-        <div class="row">
-          <button class="btn btn-ghost" data-color="#38bdf8" style="color:#38bdf8">Cyan</button>
-          <button class="btn btn-ghost" data-color="#f59e0b" style="color:#f59e0b">Amber</button>
-          <button class="btn btn-ghost" data-color="#f43f5e" style="color:#f43f5e">Coral</button>
-          <button class="btn btn-ghost" id="btnClearInk">Clear Ink</button>
+          <div class="field">
+            <label>Touchless Markup (Draw here to annotate the TV screen)</label>
+            <canvas id="drawPad"></canvas>
+            <div class="row">
+              <button class="btn btn-ghost" data-color="#38bdf8" style="color:#38bdf8">Cyan</button>
+              <button class="btn btn-ghost" data-color="#f59e0b" style="color:#f59e0b">Amber</button>
+              <button class="btn btn-ghost" data-color="#f43f5e" style="color:#f43f5e">Coral</button>
+              <button class="btn btn-ghost" id="btnClearInk">Clear Ink</button>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <div class="field">
-        <label>Room &amp; HDMI-IN Controls</label>
-        <div class="row">
-          <button class="btn btn-ghost" id="btnHdmiPersistent">HDMI: Persistent</button>
-          <button class="btn btn-ghost" id="btnHdmiMute">HDMI Audio: Muted</button>
-          <button class="btn btn-ghost" id="btnCecOn">TV Wake (CEC)</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <button class="btn btn-ghost" data-edid="1080p60-audio">EDID 1080p</button>
-          <button class="btn btn-ghost" data-edid="720p60-audio">EDID 720p</button>
-          <button class="btn btn-ghost" data-edid="vga-640x480">EDID VGA</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <button class="btn btn-ghost" data-disp="single">1 Display</button>
-          <button class="btn btn-ghost" data-disp="mirror">Mirror</button>
-          <button class="btn btn-ghost" data-disp="extend">Extend</button>
-          <button class="btn btn-ghost" data-sink="hdmi1">Out: HDMI1</button>
-          <button class="btn btn-ghost" data-sink="hdmi2">Out: HDMI2</button>
-          <button class="btn btn-ghost" data-sink="jack">Out: 3.5mm</button>
-        </div>
-        <div class="row" style="margin-top:6px">
-          <button class="btn btn-ghost" id="btnAirPlay">AirPlay: Off</button>
-          <button class="btn btn-ghost" id="btnByom">BYOM USB: Off</button>
+        <div class="join-col">
+          <div class="field">
+            <label>HDMI-IN &amp; TV Control</label>
+            <div class="row">
+              <button class="btn btn-ghost" id="btnHdmiPersistent">HDMI: Persistent</button>
+              <button class="btn btn-ghost" id="btnHdmiMute">HDMI Audio: Muted</button>
+              <button class="btn btn-ghost" id="btnCecOn">TV Wake (CEC)</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>HDMI-IN EDID Profile</label>
+            <div class="row">
+              <button class="btn btn-ghost" data-edid="1080p60-audio">EDID 1080p</button>
+              <button class="btn btn-ghost" data-edid="720p60-audio">EDID 720p</button>
+              <button class="btn btn-ghost" data-edid="vga-640x480">EDID VGA</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Display &amp; Audio Routing</label>
+            <div class="row">
+              <button class="btn btn-ghost" data-disp="single">1 Display</button>
+              <button class="btn btn-ghost" data-disp="mirror">Mirror</button>
+              <button class="btn btn-ghost" data-disp="extend">Extend</button>
+              <button class="btn btn-ghost" data-sink="hdmi1">Out: HDMI1</button>
+              <button class="btn btn-ghost" data-sink="hdmi2">Out: HDMI2</button>
+              <button class="btn btn-ghost" data-sink="jack">Out: 3.5mm</button>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Wireless Protocols &amp; Room USB (BYOM)</label>
+            <div class="row">
+              <button class="btn btn-ghost" id="btnAirPlay">AirPlay: Off</button>
+              <button class="btn btn-ghost" id="btnByom">BYOM USB: Off</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>

@@ -39,6 +39,8 @@
       if (msg.type === 'welcome') {
         loginBox.style.display = 'none';
         controlsBox.style.display = 'flex';
+        const wrap = document.querySelector('.join-wrap');
+        if (wrap) wrap.classList.add('connected');
         connStatus.textContent = `Connected as ${name}`;
         setTimeout(resizePad, 50);
       } else if (msg.type === 'state') {
