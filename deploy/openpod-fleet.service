@@ -1,0 +1,13 @@
+[Unit]
+Description=OpenPod Fleet Controller
+After=network-online.target
+
+[Service]
+Type=simple
+User=pod
+ExecStart=/usr/local/bin/openpod-fleet -listen :8090 -config /home/pod/.openpod/fleet-pods.json
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

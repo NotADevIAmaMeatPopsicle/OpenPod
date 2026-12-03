@@ -1,0 +1,23 @@
+# Compiled binaries
+/openpod
+/openpod-fleet
+/fleet/openpod-fleet
+*.exe
+
+# Local runtime state, certs, keys, and logs
+.openpod/
+*.pem
+*.key
+config.json
+fleet-pods.json
+fleet/data/
+*.log
+
+# Firmware / hardware dumps / capture artifacts
+*.img
+*.bin
+*.uyvy
+*.raw
+*.wav
+*.jpg
+*.png

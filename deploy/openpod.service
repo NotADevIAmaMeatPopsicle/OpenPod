@@ -1,0 +1,14 @@
+[Unit]
+Description=OpenPod Collaboration & HDMI-IN Server
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pod
+ExecStart=/usr/local/bin/openpod -room "Conference Room A" -http :8080 -https :8443
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

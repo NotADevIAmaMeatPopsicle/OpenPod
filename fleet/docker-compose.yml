@@ -1,0 +1,10 @@
+services:
+  openpod-fleet:
+    build: .
+    container_name: openpod-fleet
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+    volumes:
+      - ./data:/data
+    command: ["-listen", ":8090", "-config", "/data/fleet-pods.json"]
