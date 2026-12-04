@@ -1,6 +1,6 @@
-# Contributing & Safety Contract
+# Contributing
 
-Contributions to **OpenPod** are welcome. Follow these rules before opening a pull request:
+Contributions to **OpenPod** are welcome. Please keep the following guidelines in mind before opening a pull request:
 
 1. **Developer Certificate of Origin (DCO):** Every commit must include a `Signed-off-by:` trailer certifying that you have the right to submit the contribution under the MIT license (`git commit -s`). See [developercertificate.org](https://developercertificate.org/).
 2. **Zero external Go dependencies:** Keep both `openpod` and `fleet` (`openpod-fleet`) buildable with the Go standard library only (`CGO_ENABLED=0`) and embedded web assets.
