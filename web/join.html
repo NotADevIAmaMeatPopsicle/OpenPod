@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Join OpenPod</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body class="join-body">
+  <main class="glass join-wrap">
+    <div class="brand-row">
+      <div class="brand-badge">OP</div>
+      <div>
+        <h1 style="font-size:22px" id="joinRoom">OpenPod Share</h1>
+        <div style="font-size:13px;color:var(--muted)" id="connStatus">Enter the 4-digit Screen Key shown on the display</div>
+      </div>
+    </div>
+
+    <div id="loginBox" style="display:flex;flex-direction:column;gap:14px">
+      <div class="field">
+        <label for="nameInput">Your Name</label>
+        <input id="nameInput" placeholder="e.g. Alex" value="Guest">
+      </div>
+      <div class="field">
+        <label for="pinInput">4-Digit Screen Key</label>
+        <input id="pinInput" inputmode="numeric" maxlength="4" placeholder="4829">
+      </div>
+      <button class="btn btn-primary" id="btnConnect">Connect to Room</button>
+    </div>
+
+    <div id="controlsBox" style="display:none;flex-direction:column;gap:14px">
+      <div class="join-col">
+        <div class="row">
+          <button class="btn btn-primary" id="btnShare" style="flex:1">Share Screen (WebRTC)</button>
+          <button class="btn btn-danger" id="btnStop" style="display:none;flex:1">Stop Sharing</button>
+          <button class="btn btn-ghost" id="btnDisconnect">Disconnect</button>
+        </div>
+
+        <div class="field">
+          <label>Touchless Markup (Draw here to annotate the TV screen)</label>
+          <canvas id="drawPad"></canvas>
+          <div class="row">
+            <button class="btn btn-ghost" data-color="#38bdf8" style="color:#38bdf8">Cyan</button>
+            <button class="btn btn-ghost" data-color="#f59e0b" style="color:#f59e0b">Amber</button>
+            <button class="btn btn-ghost" data-color="#f43f5e" style="color:#f43f5e">Coral</button>
+            <button class="btn btn-ghost" id="btnClearInk">Clear Ink</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <script src="/join.js"></script>
+</body>
+</html>

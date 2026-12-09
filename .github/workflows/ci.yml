@@ -1,0 +1,103 @@
+name: Build, Hygiene & DCO
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  dco:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout PR history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Verify DCO Signed-off-by on PR commits
+        run: |
+          BASE="${{ github.event.pull_request.base.sha }}"
+          HEAD="${{ github.event.pull_request.head.sha }}"
+          BAD=0
+          for c in $(git rev-list "$BASE..$HEAD"); do
+            if ! git log -1 --format=%B "$c" | grep -qE '^Signed-off-by: .+ <.+@.+>$'; then
+              echo "Missing DCO Signed-off-by trailer in commit $c"
+              BAD=1
+            fi
+          done
+          exit "$BAD"
+
+  build-and-hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.22"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Android SDK (API 35 & Build Tools 35.0.0)
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Shell syntax & Go vet
+        run: |
+          bash -n android/build-apk.sh
+          go vet ./...
+
+      - name: Build & sign Android TV APK
+        run: |
+          ANDROID_SDK_ROOT="$ANDROID_HOME" \
+          OPENPOD_OUT_APK="/tmp/ci-out/openpod-tv.apk" \
+          OPENPOD_KEYSTORE="/tmp/ci-out/ci.keystore" \
+          OPENPOD_BUILD_WORK="/tmp/ci-work" \
+            bash ./android/build-apk.sh
+
+      - name: Repo hygiene, LF line endings & privacy checks
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+
+          forbidden = {
+              ".img", ".simg", ".raw", ".bin", ".ko", ".so",
+              ".apk", ".aab", ".zip", ".pem", ".key", ".pk8",
+              ".jks", ".keystore", ".exe"
+          }
+          lf_exts = {".go", ".mod", ".java", ".xml", ".sh", ".html", ".css", ".js", ".md", ".yml", ".yaml"}
+          bad_bin = []
+          bad_crlf = []
+          bad_dash = []
+
+          for p in pathlib.Path(".").rglob("*"):
+              if ".git" in p.parts or not p.is_file():
+                  continue
+              suf = p.suffix.lower()
+              if suf in forbidden:
+                  bad_bin.append(str(p))
+                  continue
+              if suf in lf_exts:
+                  raw = p.read_bytes()
+                  if b"\r\n" in raw:
+                      bad_crlf.append(str(p))
+                  txt = raw.decode("utf-8", errors="replace")
+                  if "\u2014" in txt or ("&" + "mdash;") in txt:
+                      bad_dash.append(str(p))
+
+          if bad_bin or bad_crlf or bad_dash:
+              print("Forbidden binaries/keys:", bad_bin)
+              print("CRLF line endings found:", bad_crlf)
+              print("Em dashes found:", bad_dash)
+              sys.exit(1)
+          print("All hygiene, LF, and formatting checks passed.")
+          PY

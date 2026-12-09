@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OpenPod Display</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <!-- CONNECTION / STATUS TOAST -->
+  <div id="toastBanner" class="glass toast-banner" aria-live="polite"></div>
+
+  <!-- IDLE WELCOME SCREEN -->
+  <div id="idleView">
+    <div class="idle-hero">
+      <div>
+        <div class="brand-row">
+          <div class="brand-badge">OP</div>
+          <div>
+            <div class="room-title" id="roomName">Conference Room A</div>
+            <div class="clock-sub" id="clockText">--:--</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="glass join-card">
+        <div class="qr-box"><img id="qrImg" src="/api/qr.svg" alt="Join QR" style="width:100%;height:100%"></div>
+        <div>
+          <div class="pin-label">Screen Key</div>
+          <div class="pin-code" id="pinCode">----</div>
+          <div class="join-url" id="joinUrl">Connecting...</div>
+        </div>
+      </div>
+
+      <div class="proto-row">
+        <span class="pill" id="pillWebrtc"><span class="dot blue"></span>Browser WebRTC</span>
+        <span class="pill" id="pillHdmi"><span class="dot amber" id="hdmiDot"></span><span id="hdmiPillText">HDMI-IN Phase 2</span></span>
+        <span class="pill" id="connectedPill" style="display:none"><span class="dot green"></span><span id="connectedText"></span></span>
+      </div>
+      <div style="margin-top:4px">
+        <button class="icon-btn" id="btnIdleSettings" style="display:none">Settings</button>
+      </div>
+    </div>
+
+    <aside class="glass schedule-panel">
+      <h2>Room Schedule</h2>
+      <div id="calendarList" style="display:flex;flex-direction:column;gap:12px">
+        <div class="sched-item now">
+          <div class="sched-time">Ready Now</div>
+          <div class="sched-title">Open Collaboration Session</div>
+        </div>
+      </div>
+      <div class="sched-item" id="hdmiCard" style="margin-top:auto">
+        <div class="sched-time">Wired Input (TC358840)</div>
+        <div class="sched-title" id="hdmiCardText">Waiting for HDMI signal...</div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- ACTIVE MULTI-SHARE + HDMI-IN STAGE -->
+  <div id="stageView">
+    <div class="stage-top">
+      <div class="row">
+        <span class="pill"><span class="dot green"></span><span id="stageRoom">OpenPod</span></span>
+        <span class="pill" id="stagePin">PIN: ----</span>
+      </div>
+      <div class="row">
+        <button class="icon-btn" id="btnToggleMod">Moderator</button>
+        <button class="icon-btn" id="btnClearAnnot">Clear Ink</button>
+        <button class="icon-btn" id="btnFullscreen">Fullscreen</button>
+        <button class="icon-btn" id="btnNativeSettings" style="display:none">Settings</button>
+        <button class="icon-btn" id="btnClearAll">Clear All</button>
+      </div>
+    </div>
+    <div class="tile-grid" id="tileGrid"></div>
+    <div class="glass dock-bar" id="dockBar" style="display:none"></div>
+  </div>
+
+  <!-- MODERATOR SIDEBAR -->
+  <aside id="modPanel" class="glass" style="display:none;position:fixed;top:68px;right:20px;bottom:20px;width:320px;z-index:25;padding:20px;flex-direction:column;gap:14px;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center">
+      <strong style="font-size:16px">Moderator Panel</strong>
+      <button class="icon-btn" id="btnCloseMod">✕</button>
+    </div>
+    <div class="row">
+      <button class="icon-btn" id="btnModToggle" style="flex:1">Moderation: Off</button>
+      <button class="icon-btn" id="btnLockToggle" style="flex:1">Room: Open</button>
+    </div>
+    <div id="modUserList" style="display:flex;flex-direction:column;gap:8px"></div>
+  </aside>
+
+  <!-- TOUCHLESS ANNOTATION LAYER -->
+  <canvas id="annotateCanvas"></canvas>
+
+  <!-- HTML5 DIGITAL SIGNAGE OVERLAY -->
+  <div id="signageView">
+    <iframe id="signageFrame" sandbox="allow-scripts allow-same-origin"></iframe>
+    <div class="pill signage-pill" id="signagePill">Share anytime · PIN ----</div>
+  </div>
+
+  <script src="/display.js"></script>
+</body>
+</html>

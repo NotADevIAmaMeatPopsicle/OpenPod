@@ -1,0 +1,38 @@
+# Compiled Go & native binaries
+/openpod
+*.so
+*.exe
+
+# Android build outputs, packages, and signing keys
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.keystore
+*.jks
+*.pk8
+*.x509
+*.zip
+*.tar.gz
+*.tar.xz
+android/build/
+build/
+out/
+
+# Local runtime state, certs, keys, and logs
+.openpod/
+*.pem
+*.key
+config.json
+*.log
+.env
+
+# Firmware / hardware dumps / raw capture artifacts
+*.img
+*.simg
+*.bin
+*.uyvy
+*.raw
+*.wav
+!docs/images/**
