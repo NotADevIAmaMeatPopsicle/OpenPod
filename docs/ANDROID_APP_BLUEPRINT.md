@@ -43,8 +43,10 @@ flowchart LR
     Svc["Foreground OpenPodService (Watchdog / LAN IP)"] -->|supervises| GoSrv
     GoSrv -->|localhost:8080 WS + REST| Act["DisplayActivity (Immersive Edge-to-Edge)"]
     Act --> WV["Hardware WebView Stage (Autoplay Unmuted)"]
+    Act --> Audio["HdmiAudioPlayer (48 kHz Foreground AudioTrack)"]
     Act --> Prefs["TV Remote Settings Drawer (D-pad / SharedPrefs)"]
-    TC["Phase 2: TC358840 + QUAT_MI2S_TX (Native Helper/JNI)"] -.->|MJPEG + Audio| GoSrv
+    TC["Phase 2 Daemon: pod-hdmi-daemon (127.0.0.1:8085)"] -->|/stream.mjpg + /status| GoSrv
+    TC -->|/audio.pcm| Audio
 ```
 
 ### Module Layout Inside `OpenPod`
@@ -52,6 +54,8 @@ flowchart LR
 ```text
 OpenPod/
   main.go, ws.go, qr.go, calendar.go, mqtt.go
+  daemon/
+    pod-hdmi-daemon.c                # Static ARM64 root HDMI-IN capture, JPEG & QUAT_MI2S daemon (:8085)
   web/                               # Embedded Web UI & join client
   android/
     build-apk.sh                     # Self-contained Go ARM64 + aapt2 + javac 17 + d8 + apksigner build
@@ -60,10 +64,11 @@ OpenPod/
       java/io/openpod/tv/
         Prefs.java                   # SharedPreferences wrapper for room & background behavior
         OpenPodApp.java              # Application init & notification channel setup
-        EngineApi.java               # Loopback HTTP client for :8080/api/status & :8080/api/config
-        OpenPodService.java          # Foreground service supervising libopenpod.so + LAN IP monitor + overlay pill
-        DisplayActivity.java         # Frameless immersive WebView + D-pad key routing + OpenPodNative bridge
-        SettingsOverlay.java         # TV-remote D-pad configuration drawer
+        EngineApi.java               # Loopback HTTP client for :8080/api/* & HDMI-IN controls
+        HdmiAudioPlayer.java         # Foreground-gated 48 kHz stereo PCM AudioTrack player (:8085/audio.pcm)
+        OpenPodService.java          # Foreground service supervising libopenpod.so, LAN IP, DisplayManager & overlay pill
+        DisplayActivity.java         # Frameless immersive WebView, renderer recovery, AudioTrack gating & D-pad routing
+        SettingsOverlay.java         # TV-remote D-pad configuration & HDMI-IN control drawer
         BootReceiver.java            # Launch-on-boot receiver
       res/
         drawable/tv_banner.png       # 320x180 Android TV / Projectivy launcher banner
@@ -81,16 +86,17 @@ OpenPod/
    * `OpenPodService` stores runtime certs and config in `context.filesDir/openpod-data` (`config.json`, `cert.pem`, `key.pem`) passed via `-data-dir`.
    * **Health watchdog:** Polls `http://127.0.0.1:8080/api/status` every 3 seconds and restarts the child cleanly if needed until stopped via `ACTION_STOP`.
    * **Background persistence & always-on indicator:** Backing out (`BACK`) or pressing `HOME` keeps `OpenPodService` running in the background by default (`moveTaskToBack(true)`) so accidental exits resume cleanly and MQTT stays online. Shows a persistent foreground notification (`Resume` / `Stop OpenPod`) plus an optional compact corner overlay pill (`● OpenPod • PIN <pin>`) controlled by **Show background indicator** in Settings.
-   * **Dynamic LAN IP watcher:** Uses `ConnectivityManager.NetworkCallback` to call `POST /api/network/refresh` when Ethernet or Wi-Fi changes so `lanIP`, the self-signed SAN cert, and the on-screen QR code stay current automatically.
+   * **Dynamic LAN IP & TV display watchers:** Uses `ConnectivityManager.NetworkCallback` to call `POST /api/network/refresh` when Ethernet or Wi-Fi changes, and `DisplayManager.DisplayListener` to report attached TV resolution to `POST /api/display/info` for `Auto (Match TV)` HDMI-IN EDID selection.
 
-2. **Frameless Immersive Display (`DisplayActivity`):**
+2. **Frameless Immersive Display (`DisplayActivity` & `HdmiAudioPlayer`):**
    * `Window.setDecorFitsSystemWindows(false)` + `WindowInsetsController` hiding `statusBars()` and `navigationBars()` with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`.
    * `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON`.
-   * Hardware-accelerated `WebView` loading `http://127.0.0.1:8080/` with `javaScriptEnabled = true`, `domStorageEnabled = true`, `mediaPlaybackRequiresUserGesture = false`, and `OpenPodNative.openSettings()` bridge.
+   * Hardware-accelerated `WebView` loading `http://127.0.0.1:8080/` with `javaScriptEnabled = true`, `domStorageEnabled = true`, `mediaPlaybackRequiresUserGesture = false`, `OpenPodNative` JS bridge, and `onRenderProcessGone` crash recovery.
+   * Foreground-gated `HdmiAudioPlayer` streaming `48 kHz` stereo PCM from `http://127.0.0.1:8085/audio.pcm` strictly between `onResume` and `onPause` when HDMI-IN audio is locked, present, unmuted, and not hidden.
 
 3. **Native TV Remote Settings Drawer (`SettingsOverlay`):**
    * Opened with remote **`MENU`** (or Settings key / on-screen Settings button).
-   * Configurable fields synced to `POST /api/config` and `SharedPreferences`: Room Name, Digital Signage URL & Idle Delay, ICS Calendar URL, Home Assistant MQTT Broker/User/Pass, plus **Keep running in background**, **Show background indicator**, **Launch on boot**, **Rotate PIN**, **Clear Stage**, **Restart Engine**, and **Stop OpenPod**.
+   * Configurable fields synced to `POST /api/config` and `SharedPreferences`: Room Name, Digital Signage URL & Idle Delay, ICS Calendar URL, Home Assistant MQTT Broker/User/Pass, **Keep running in background**, **Show background indicator**, **Launch on boot**, **Rotate PIN**, **Clear Stage**, **Restart Engine**, **Stop OpenPod**, plus conditional **HDMI-IN Control** (`Auto`/`Pin`/`Hide`, `Mute Audio`, `Re-init HDMI-IN`, and `EDID: Auto` / `1080p60` / `720p60` / `1024x768` / `640x480`).
 
 ---
 
@@ -105,7 +111,7 @@ OpenPod/
 * Stripped legacy Linux 6.12 and Fleet Controller artifacts so OpenPod focuses cleanly on Android TV `SP8096` units.
 * Passed the full **Hardware Verification Gate** on physical `SP8096` Android 15 hardware: frameless idle display, scan-and-join QR auto-PIN, 30 fps hardware WebRTC decode (`OMX.qcom.video.decoder.vp8`), auto-hiding HUD, connect/disconnect toasts + `Disconnect` button, TV-remote Settings drawer + persistence across restart, background persistence + corner overlay pill + `Stop OpenPod`, and zero crashes/ANRs.
 
-### Phase 2: Front-Panel HDMI-IN (`TC358840`) on Android 15 (Planned)
-* **Kernel integration:** Package the `CONFIG_MSMB_CAMERA=y` Android 15 boot image in `Solstice-Pod-Android` to expose `/dev/pod_hdmi_cci` and V4L2/CSI capture nodes.
-* **Native HDMI-IN feeder:** Bundle a native Android helper (`tc_ctrl` + capture pipeline) so OpenPod detects HDMI lock (`TC358840` `SYS_STATUS`), loads EDID profiles (`1080p60-audio`, `720p60-audio`, `vga-640x480`), streams low-latency `1080p` frames into the stage, and plays `QUAT_MI2S_TX` stereo capture audio with Persistent vs. Auto-Hide modes.
-* **Live validation gate:** Verify simultaneous laptop HDMI-OUT to Pod front HDMI-IN video/audio alongside WebRTC wireless sharing on an HDMI TV.
+### Phase 2: Front-Panel HDMI-IN (`TC358840`) on Android 15 (Implemented & Verified on Camera Kernel)
+* **Native HDMI-IN daemon (`daemon/pod-hdmi-daemon.c`):** Drives `/dev/pod_hdmi_cci` + `msm_camera_v2` ION capture (`CSIPHY0 -> CSID0 -> VFE0 RDI0 -> ISPIF`) with post-ISPIF `LP-11 -> HS` ordering, encodes live YCbCr 4:2:2 `UYVY` frames to Baseline JPEG in pure C (`1080p` at `21-26 fps`, `720p` at `46.5 fps`), serves single-open guarded `48 kHz` stereo `QUAT_MI2S_TX` PCM on `/audio.pcm`, and advertises multi-mode `"OpenPod HDMI"` EDIDs (`1080p60-audio`, `720p60-audio`, `xga-1024x768`, `vga-640x480`).
+* **Go + APK + Web UI integration:** Added 1.5 s loopback polling, `/stream/hdmi.mjpg` proxy, `/api/hdmi/{mode,audio,edid,init}`, `DisplayManager` `Auto (Match TV)` EDID matching (`/api/display/info`), `HdmiAudioPlayer`, TV Settings HDMI-IN rows, conditional controller controls in `join.html`, and one-click **Show HDMI-IN** idle return.
+* **Live validation:** Verified on RAM-booted camera-kernel Android 15 hardware (`4.4.302-podmin+ #7`) with live laptop HDMI-OUT (`1080p` / `720p` renegotiation, `48 kHz` audio lock, idle hide/restore, and zero crashes). Remaining packaging work is shipping the camera-enabled kernel in an official `Solstice-Pod-Android` eMMC release.
