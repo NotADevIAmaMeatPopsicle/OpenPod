@@ -25,6 +25,7 @@
   let hdmiDocked = false;
   let hdmiMutedByDock = false;
   let lastHdmiShowSeq = -1;
+  const isDisplay2 = new URLSearchParams(location.search).get('display') === '2';
   let lastActiveTs = Date.now();
   const CHROME_HIDE_MS = 3000;
   let chromeTimer = null;
@@ -197,12 +198,20 @@
 
   function syncLayout() {
     if (!state) return;
-    const hasWireless = Array.from(peers.values()).some(p => !p.docked);
+    const hasWireless = !isDisplay2 && Array.from(peers.values()).some(p => !p.docked);
     const hdmiAvail = !!(state.capabilities && state.capabilities.hdmiIn && state.hdmi && state.hdmi.available);
     const hdmiLocked = hdmiAvail && state.hdmi.locked && state.hdmi.mode !== 'hidden';
     if (!hdmiLocked && hdmiDocked) hdmiDocked = false;
+    const dualMode = (state.dualDisplay && state.dualDisplay.mode) || 'mirror';
     const hdmiPinned = state.hdmi && (state.hdmi.mode === 'pinned' || state.hdmi.mode === 'persistent');
-    const showHdmi = hdmiLocked && !hdmiDocked && (hdmiPinned || !hasWireless);
+    let showHdmi = false;
+    if (isDisplay2) {
+      showHdmi = hdmiLocked && !hdmiDocked && dualMode === 'hdmi2';
+    } else if (dualMode === 'hdmi2') {
+      showHdmi = false;
+    } else {
+      showHdmi = hdmiLocked && !hdmiDocked && (hdmiPinned || !hasWireless);
+    }
 
     if (showHdmi) {
       const t = ensureHdmiTile();
@@ -430,7 +439,8 @@
 
   function connect() {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    ws = new WebSocket(`${proto}//${location.host}/ws?role=display`);
+    const role = isDisplay2 ? 'display2' : 'display';
+    ws = new WebSocket(`${proto}//${location.host}/ws?role=${role}`);
     ws.onmessage = async (ev) => {
       const msg = JSON.parse(ev.data);
       switch (msg.type) {
@@ -486,7 +496,7 @@
             const retTxt = (hdmiDocked || msg.hdmi.mode === 'hidden') ? ' · Click to show' : '';
             card.textContent = `Locked ${msg.hdmi.width}x${msg.hdmi.height}${fpsTxt}${audTxt}${retTxt}`;
             if (btnShowIdle) {
-              btnShowIdle.style.display = 'inline-block';
+              btnShowIdle.style.display = isDisplay2 ? 'none' : 'inline-block';
               btnShowIdle.textContent = `Show HDMI-IN (${msg.hdmi.width}x${msg.hdmi.height})`;
               btnShowIdle.onclick = () => restoreHdmiView();
             }

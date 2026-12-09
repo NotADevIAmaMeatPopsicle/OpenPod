@@ -14,7 +14,11 @@
   const lblHdmiEdid = document.getElementById('lblHdmiEdid');
   const btnHdmiAudio = document.getElementById('btnHdmiAudio');
   const btnHdmiInit = document.getElementById('btnHdmiInit');
+  const secDualDisplay = document.getElementById('secDualDisplay');
+  const lblDualDisplay = document.getElementById('lblDualDisplay');
+  const btnDualSwap = document.getElementById('btnDualSwap');
   let latestHdmi = null;
+  let latestDual = null;
 
   let ws = null;
   let pc = null;
@@ -84,6 +88,23 @@
           document.querySelectorAll('[data-edid]').forEach(b => {
             b.style.borderColor = (b.getAttribute('data-edid') === activeEdidMode) ? 'var(--accent)' : '';
           });
+        }
+        const hasDual = !!(msg.capabilities && msg.capabilities.dualDisplay && msg.dualDisplay && msg.dualDisplay.available);
+        latestDual = hasDual ? msg.dualDisplay : null;
+        if (secDualDisplay) secDualDisplay.style.display = hasDual ? 'flex' : 'none';
+        if (hasDual) {
+          if (lblDualDisplay) {
+            const pRes = `${msg.dualDisplay.primaryWidth}x${msg.dualDisplay.primaryHeight}`;
+            const sRes = `${msg.dualDisplay.secondaryWidth}x${msg.dualDisplay.secondaryHeight}`;
+            const sw = msg.dualDisplay.swap ? ' · Swapped' : '';
+            lblDualDisplay.textContent = `Dual Display (${msg.dualDisplay.mode}, ${pRes} + ${sRes}${sw})`;
+          }
+          document.querySelectorAll('[data-dual-mode]').forEach(b => {
+            b.style.borderColor = (b.getAttribute('data-dual-mode') === msg.dualDisplay.mode) ? 'var(--accent)' : '';
+          });
+          if (btnDualSwap) {
+            btnDualSwap.style.borderColor = msg.dualDisplay.swap ? 'var(--accent)' : '';
+          }
         }
       } else if (msg.type === 'answer' && pc) {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
@@ -239,6 +260,27 @@
       });
     };
   });
+
+  document.querySelectorAll('[data-dual-mode]').forEach(b => {
+    b.onclick = () => {
+      fetch('/api/display/dual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: b.getAttribute('data-dual-mode') })
+      });
+    };
+  });
+
+  if (btnDualSwap) {
+    btnDualSwap.onclick = () => {
+      const nextSwap = !(latestDual && latestDual.swap);
+      fetch('/api/display/dual', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ swap: nextSwap })
+      });
+    };
+  }
 
   const qs = new URLSearchParams(location.search);
   const qName = (qs.get('name') || '').trim();

@@ -12,7 +12,7 @@ Engineering blueprint and build tracker for the self-contained **OpenPod Android
 1. **Zero `adb` setup for end users:** Install one signed APK, open **OpenPod** on the Android TV launcher, and the room is live immediately.
 2. **True frameless TV display:** Zero browser URL bar, zero Android top `StatusBar`, and zero bottom `Taskbar`. Edge-to-edge full-screen output during active sharing with auto-hiding controls.
 3. **TV remote first:** Every interactive element on the Pod UI (Settings drawer, Moderator panel, tile actions) must be reachable and clearly focused with standard D-pad (`DPAD_UP/DOWN/LEFT/RIGHT`, `OK`, `BACK`, `MENU`) without requiring a mouse.
-4. **Honest platform awareness:** Never render unsupported buttons (Linux AirPlay, `usbip` BYOM, dual-display `xrandr` routing) inside the Android TV UI.
+4. **Honest platform awareness:** Never render unsupported buttons (Linux AirPlay, `usbip` BYOM) inside the Android TV UI, and gate Dual-Display / HDMI-IN controls behind live hardware capability flags (`capabilities.dualDisplay`, `capabilities.hdmiIn`).
 5. **Hardware-verified, never done on compile alone:** Every milestone ends with real automated and visual verification on physical `SP8096` Android 15 hardware driving an HDMI TV.
 
 ---
@@ -64,11 +64,12 @@ OpenPod/
       java/io/openpod/tv/
         Prefs.java                   # SharedPreferences wrapper for room & background behavior
         OpenPodApp.java              # Application init & notification channel setup
-        EngineApi.java               # Loopback HTTP client for :8080/api/* & HDMI-IN controls
+        EngineApi.java               # Loopback HTTP client for :8080/api/*, HDMI-IN & Dual-Display controls
         HdmiAudioPlayer.java         # Foreground-gated 48 kHz stereo PCM AudioTrack player (:8085/audio.pcm)
         OpenPodService.java          # Foreground service supervising libopenpod.so, LAN IP, DisplayManager & overlay pill
-        DisplayActivity.java         # Frameless immersive WebView, renderer recovery, AudioTrack gating & D-pad routing
-        SettingsOverlay.java         # TV-remote D-pad configuration & HDMI-IN control drawer
+        SecondaryPresentation.java   # Presentation WebView for HDMI 2 / Display 2 with proportional 4K scaling
+        DisplayActivity.java         # Frameless immersive WebView, Presentation sync, AudioTrack gating & D-pad routing
+        SettingsOverlay.java         # TV-remote D-pad configuration, HDMI-IN & conditional Dual-Display drawer
         BootReceiver.java            # Launch-on-boot receiver
       res/
         drawable/tv_banner.png       # 320x180 Android TV / Projectivy launcher banner
@@ -92,11 +93,12 @@ OpenPod/
    * `Window.setDecorFitsSystemWindows(false)` + `WindowInsetsController` hiding `statusBars()` and `navigationBars()` with `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`.
    * `WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON`.
    * Hardware-accelerated `WebView` loading `http://127.0.0.1:8080/` with `javaScriptEnabled = true`, `domStorageEnabled = true`, `mediaPlaybackRequiresUserGesture = false`, `OpenPodNative` JS bridge, and `onRenderProcessGone` crash recovery.
+   * **Foreground-gated Presentation (`SecondaryPresentation` & `DisplayActivity`):** When `DisplayManager.DISPLAY_CATEGORY_PRESENTATION` reports a second active display and `dualDisplayMode` is `"welcome"` or `"hdmi2"`, `DisplayActivity` attaches `SecondaryPresentation` with proportional 4K viewport zoom (`?display=2`, suppressing duplicate Settings UI) and dismisses cleanly on `onPause()` / `onDestroy()`.
    * Foreground-gated `HdmiAudioPlayer` streaming `48 kHz` stereo PCM from `http://127.0.0.1:8085/audio.pcm` strictly between `onResume` and `onPause` when HDMI-IN audio is locked, present, unmuted, and not hidden.
 
 3. **Native TV Remote Settings Drawer (`SettingsOverlay`):**
    * Opened with remote **`MENU`** (or Settings key / on-screen Settings button).
-   * Configurable fields synced to `POST /api/config` and `SharedPreferences`: Room Name, Digital Signage URL & Idle Delay, ICS Calendar URL, Home Assistant MQTT Broker/User/Pass, **Keep running in background**, **Show background indicator**, **Launch on boot**, **Rotate PIN**, **Clear Stage**, **Restart Engine**, **Stop OpenPod**, plus conditional **HDMI-IN Control** (`Auto`/`Pin`/`Hide`, `Mute Audio`, `Re-init HDMI-IN`, and `EDID: Auto` / `1080p60` / `720p60` / `1024x768` / `640x480`).
+   * Configurable fields synced to `POST /api/config` and `SharedPreferences`: Room Name, Digital Signage URL & Idle Delay, ICS Calendar URL, Home Assistant MQTT Broker/User/Pass, **Keep running in background**, **Show background indicator**, **Launch on boot**, **Rotate PIN**, **Clear Stage**, **Restart Engine**, **Stop OpenPod**, conditional **HDMI-IN Control** (`Auto`/`Pin`/`Hide`, `Mute Audio`, `Re-init HDMI-IN`, and `EDID: Auto` / `1080p60` / `720p60` / `1024x768` / `640x480`), plus conditional **Dual Display** (`Mirror`, `Welcome + Stage`, `HDMI-IN TV 2`, `Swap TV 1 / TV 2`) when two TVs are connected.
 
 ---
 
@@ -115,3 +117,4 @@ OpenPod/
 * **Native HDMI-IN daemon (`daemon/pod-hdmi-daemon.c`):** Drives `/dev/pod_hdmi_cci` + `msm_camera_v2` ION capture (`CSIPHY0 -> CSID0 -> VFE0 RDI0 -> ISPIF`) with post-ISPIF `LP-11 -> HS` ordering, encodes live YCbCr 4:2:2 `UYVY` frames to Baseline JPEG in pure C (`1080p` at `21-26 fps`, `720p` at `46.5 fps`), serves single-open guarded `48 kHz` stereo `QUAT_MI2S_TX` PCM on `/audio.pcm`, and advertises multi-mode `"OpenPod HDMI"` EDIDs (`1080p60-audio`, `720p60-audio`, `xga-1024x768`, `vga-640x480`).
 * **Go + APK + Web UI integration:** Added 1.5 s loopback polling, `/stream/hdmi.mjpg` proxy, `/api/hdmi/{mode,audio,edid,init}`, `DisplayManager` `Auto (Match TV)` EDID matching (`/api/display/info`), `HdmiAudioPlayer`, TV Settings HDMI-IN rows, conditional controller controls in `join.html`, and one-click **Show HDMI-IN** idle return.
 * **Live validation:** Verified on RAM-booted camera-kernel Android 15 hardware (`4.4.302-podmin+ #7`) with live laptop HDMI-OUT (`1080p` / `720p` renegotiation, `48 kHz` audio lock, idle hide/restore, and zero crashes). Remaining packaging work is shipping the camera-enabled kernel in an official `Solstice-Pod-Android` eMMC release.
+* **Dual-Display (`HDMI 1` + `HDMI 2`) on Android 15 (Implemented & Verified on `main`):** Added `POST /api/display/dual`, `dualDisplay` state, `role=display2` WS isolation, `SecondaryPresentation` (with proportional 4K scaling), and conditional TV Settings + `join.html` controls (`Mirror` default, `Welcome + Stage`, `HDMI-IN TV 2`, `Swap TV 1 / TV 2`). Verified simultaneously across Display 0 (`1080p`) and Display 1/2 (`4096x2160`) on `SP8096` Android 15 hardware.

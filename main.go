@@ -51,6 +51,8 @@ type Config struct {
 	Locked            bool   `json:"locked"`
 	HDMIMode          string `json:"hdmiMode"`
 	EDIDProfile       string `json:"edidProfile"`
+	DualDisplayMode   string `json:"dualDisplayMode"`
+	DualDisplaySwap   bool   `json:"dualDisplaySwap"`
 	MQTTBroker        string `json:"mqttBroker"`
 	MQTTUser          string `json:"mqttUser"`
 	MQTTPass          string `json:"mqttPass"`
@@ -103,11 +105,15 @@ type Hub struct {
 	hdmiURL       string
 	hdmi          HDMIStatus
 	hdmiMuted     bool
-	displayWidth  int
-	displayHeight int
-	displayName   string
-	lastEDIDSync  time.Time
-	hdmiShowSeq   int
+	displayWidth    int
+	displayHeight   int
+	displayName     string
+	displayCount    int
+	secondaryWidth  int
+	secondaryHeight int
+	secondaryName   string
+	lastEDIDSync    time.Time
+	hdmiShowSeq     int
 }
 
 func randomPIN() string {
@@ -174,6 +180,10 @@ func (h *Hub) loadConfig() {
 		if saved.EDIDProfile != "" {
 			h.cfg.EDIDProfile = saved.EDIDProfile
 		}
+		if saved.DualDisplayMode != "" {
+			h.cfg.DualDisplayMode = saved.DualDisplayMode
+		}
+		h.cfg.DualDisplaySwap = saved.DualDisplaySwap
 		h.cfg.MQTTBroker = saved.MQTTBroker
 		h.cfg.MQTTUser = saved.MQTTUser
 		h.cfg.MQTTPass = saved.MQTTPass
@@ -197,6 +207,13 @@ func (h *Hub) resolveDesiredEDIDLocked() string {
 		return h.cfg.EDIDProfile
 	}
 	w, ht := h.displayWidth, h.displayHeight
+	if h.displayCount >= 2 && h.secondaryWidth > 0 && h.secondaryHeight > 0 {
+		if h.cfg.DualDisplayMode == "hdmi2" && !h.cfg.DualDisplaySwap {
+			w, ht = h.secondaryWidth, h.secondaryHeight
+		} else if h.secondaryWidth*h.secondaryHeight > w*ht {
+			w, ht = h.secondaryWidth, h.secondaryHeight
+		}
+	}
 	if w <= 0 || ht <= 0 {
 		return "1080p60-audio"
 	}
@@ -256,6 +273,10 @@ func (h *Hub) statePayloadLocked() map[string]any {
 	hdmiSt.DisplayHeight = h.displayHeight
 	hdmiSt.AudioMuted = h.hdmiMuted
 	hdmiSt.ShowSeq = h.hdmiShowSeq
+	dualMode := h.cfg.DualDisplayMode
+	if dualMode != "welcome" && dualMode != "hdmi2" {
+		dualMode = "mirror"
+	}
 	return map[string]any{
 		"type":      "state",
 		"pin":       h.pin,
@@ -266,14 +287,26 @@ func (h *Hub) statePayloadLocked() map[string]any {
 		"joinUrl":   fmt.Sprintf("https://%s%s/join.html", h.lanIP, h.tlsAdr),
 		"clients":   clients,
 		"hdmi":      hdmiSt,
-		"calendar":  h.cal.Events(),
+		"dualDisplay": map[string]any{
+			"available":       h.displayCount >= 2,
+			"displayCount":    h.displayCount,
+			"mode":            dualMode,
+			"swap":            h.cfg.DualDisplaySwap,
+			"primaryWidth":    h.displayWidth,
+			"primaryHeight":   h.displayHeight,
+			"secondaryWidth":  h.secondaryWidth,
+			"secondaryHeight": h.secondaryHeight,
+			"secondaryName":   h.secondaryName,
+		},
+		"calendar": h.cal.Events(),
 		"capabilities": map[string]bool{
-			"webrtc":   true,
-			"annotate": true,
-			"signage":  true,
-			"calendar": true,
-			"mqtt":     true,
-			"hdmiIn":   hdmiSt.Available,
+			"webrtc":      true,
+			"annotate":    true,
+			"signage":     true,
+			"calendar":    true,
+			"mqtt":        true,
+			"hdmiIn":      hdmiSt.Available,
+			"dualDisplay": h.displayCount >= 2,
 		},
 		"timestamp": time.Now().Unix(),
 	}
@@ -355,13 +388,15 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 	defer ws.Close()
 
 	role := r.URL.Query().Get("role")
-	if role != "display" {
+	if role != "display" && role != "display2" {
 		role = "client"
 	}
 	name := r.URL.Query().Get("name")
 	if name == "" {
 		if role == "display" {
 			name = "Pod Display"
+		} else if role == "display2" {
+			name = "Pod Display 2"
 		} else {
 			name = "Guest"
 		}
@@ -389,7 +424,7 @@ func (h *Hub) handleWS(w http.ResponseWriter, r *http.Request) {
 		ID:       peerID,
 		Name:     name,
 		Role:     role,
-		Approved: role == "display" || !h.cfg.ModerationEnabled,
+		Approved: role == "display" || role == "display2" || !h.cfg.ModerationEnabled,
 		Source:   "webrtc",
 		ws:       ws,
 	}
@@ -687,20 +722,34 @@ func (h *Hub) handleAPI(w http.ResponseWriter, r *http.Request) {
 	case "/api/display/info":
 		if r.Method == http.MethodPost {
 			var body struct {
-				Width  int    `json:"width"`
-				Height int    `json:"height"`
-				Name   string `json:"name"`
+				Width           int    `json:"width"`
+				Height          int    `json:"height"`
+				Name            string `json:"name"`
+				DisplayCount    int    `json:"displayCount"`
+				SecondaryWidth  int    `json:"secondaryWidth"`
+				SecondaryHeight int    `json:"secondaryHeight"`
+				SecondaryName   string `json:"secondaryName"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.Width > 0 && body.Height > 0 {
+				dc := body.DisplayCount
+				if dc <= 0 {
+					dc = 1
+				}
 				var needApply string
 				var changed bool
 				h.mu.Lock()
-				if body.Width != h.displayWidth || body.Height != h.displayHeight || body.Name != h.displayName {
+				if body.Width != h.displayWidth || body.Height != h.displayHeight || body.Name != h.displayName ||
+					dc != h.displayCount || body.SecondaryWidth != h.secondaryWidth || body.SecondaryHeight != h.secondaryHeight ||
+					body.SecondaryName != h.secondaryName {
 					changed = true
 				}
 				h.displayWidth = body.Width
 				h.displayHeight = body.Height
 				h.displayName = body.Name
+				h.displayCount = dc
+				h.secondaryWidth = body.SecondaryWidth
+				h.secondaryHeight = body.SecondaryHeight
+				h.secondaryName = body.SecondaryName
 				desired := h.resolveDesiredEDIDLocked()
 				if h.cfg.EDIDProfile == "" || h.cfg.EDIDProfile == "auto" {
 					if h.hdmi.Available && h.hdmi.EDID != desired {
@@ -719,10 +768,46 @@ func (h *Hub) handleAPI(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		h.mu.RLock()
-		dw, dh, dn := h.displayWidth, h.displayHeight, h.displayName
+		dw, dh, dn, dc := h.displayWidth, h.displayHeight, h.displayName, h.displayCount
 		desired := h.resolveDesiredEDIDLocked()
 		h.mu.RUnlock()
-		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "width": dw, "height": dh, "name": dn, "desiredEdid": desired})
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"ok":           true,
+			"width":        dw,
+			"height":       dh,
+			"name":         dn,
+			"displayCount": dc,
+			"desiredEdid":  desired,
+		})
+
+	case "/api/display/dual":
+		if r.Method == http.MethodPost {
+			var body struct {
+				Mode string `json:"mode"`
+				Swap *bool  `json:"swap"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
+				h.mu.Lock()
+				m := strings.ToLower(strings.TrimSpace(body.Mode))
+				if m == "mirror" || m == "welcome" || m == "hdmi2" {
+					h.cfg.DualDisplayMode = m
+				}
+				if body.Swap != nil {
+					h.cfg.DualDisplaySwap = *body.Swap
+				}
+				h.saveConfigLocked()
+				h.mu.Unlock()
+				h.broadcastState()
+			}
+		}
+		h.mu.RLock()
+		dm := h.cfg.DualDisplayMode
+		if dm == "" {
+			dm = "mirror"
+		}
+		dsw := h.cfg.DualDisplaySwap
+		h.mu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "mode": dm, "swap": dsw})
 
 	case "/api/hdmi/edid":
 		if r.Method != http.MethodPost {
@@ -996,9 +1081,10 @@ func main() {
 			SignageURL:     *signage,
 			SignageIdleSec: *signageSec,
 			CalendarURL:    *calURL,
-			HDMIMode:       "auto",
-			EDIDProfile:    "auto",
-			MQTTBroker:     *mqttBroker,
+			HDMIMode:        "auto",
+			EDIDProfile:     "auto",
+			DualDisplayMode: "mirror",
+			MQTTBroker:      *mqttBroker,
 		},
 		cfgPath: cfgPath,
 		dataDir: dataDir,

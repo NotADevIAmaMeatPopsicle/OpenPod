@@ -38,7 +38,13 @@ public class SettingsOverlay {
     private Button btnEdid720;
     private Button btnEdidXga;
     private Button btnEdidVga;
+    private LinearLayout dualSection;
+    private Button btnDualMirror;
+    private Button btnDualWelcome;
+    private Button btnDualHdmi2;
+    private Button btnDualSwap;
     private boolean latestHdmiMuted = false;
+    private boolean latestDualSwap = false;
     private Switch swKeepBg;
     private Switch swShowInd;
     private Switch swBoot;
@@ -225,6 +231,33 @@ public class SettingsOverlay {
 
         drawer.addView(hdmiSection);
 
+        dualSection = new LinearLayout(ctx);
+        dualSection.setOrientation(LinearLayout.VERTICAL);
+        dualSection.setVisibility(View.GONE);
+        dualSection.addView(sectionTitle("Dual Display (HDMI 1 + HDMI 2)"));
+
+        LinearLayout dualModeRow = new LinearLayout(ctx);
+        dualModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnDualMirror = makeBtn("Mirror");
+        btnDualMirror.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setDualDisplay("mirror", null), "Dual Display: Mirror"));
+        btnDualWelcome = makeBtn("Welcome + Stage");
+        btnDualWelcome.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setDualDisplay("welcome", null), "Dual Display: Welcome + Stage"));
+        btnDualHdmi2 = makeBtn("HDMI-IN TV 2");
+        btnDualHdmi2.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setDualDisplay("hdmi2", null), "Dual Display: Dedicated HDMI-IN TV 2"));
+        addWeighted(dualModeRow, btnDualMirror, 1f, 0);
+        addWeighted(dualModeRow, btnDualWelcome, 1f, 6);
+        addWeighted(dualModeRow, btnDualHdmi2, 1f, 6);
+        dualSection.addView(dualModeRow, rowMargin());
+
+        btnDualSwap = makeBtn("Swap TV 1 / TV 2");
+        btnDualSwap.setOnClickListener(v -> {
+            boolean nextSwap = !latestDualSwap;
+            runHdmiAction(() -> EngineApi.setDualDisplay(null, nextSwap),
+                    nextSwap ? "Swapped TV 1 and TV 2 roles" : "Restored default TV 1 / TV 2 roles");
+        });
+        dualSection.addView(btnDualSwap, rowMargin());
+        drawer.addView(dualSection);
+
         drawer.addView(sectionTitle("Background & Startup"));
         swKeepBg = makeSwitch("Keep running in background");
         swKeepBg.setOnCheckedChangeListener((b, checked) -> Prefs.setKeepRunningInBackground(ctx, checked));
@@ -283,17 +316,22 @@ public class SettingsOverlay {
         } else {
             hdmiStr = "Ready (No signal, " + snap.hdmiMode + ", EDID: " + snap.hdmiEdidMode + " -> " + snap.hdmiEdid + ")";
         }
+        String dualLine = snap.dualDisplayAvailable
+                ? "\nDual Display: " + snap.displayCount + " outputs (" + snap.dualDisplayMode + (snap.dualDisplaySwap ? ", swapped" : "") + ")"
+                : "";
         diagText.setText(
                 "Engine: " + (snap.running ? "Running (" + up + "s uptime)" : "Starting...") + "\n"
                         + "LAN IP: " + snap.lanIP + "   •   PIN: " + snap.pin + "\n"
                         + "Join URL: " + (snap.joinUrl.isEmpty() ? "N/A" : snap.joinUrl) + "\n"
                         + tvStr + "Presenters: " + snap.clientCount + "\n"
-                        + "HDMI-IN: " + hdmiStr + "\n"
+                        + "HDMI-IN: " + hdmiStr
+                        + dualLine + "\n"
                         + "Overlay Badge Permission: " + (canOverlay ? "Granted" : "Not Granted")
         );
         btnOverlayPerm.setVisibility(canOverlay ? View.GONE : View.VISIBLE);
 
         latestHdmiMuted = snap.hdmiAudioMuted;
+        latestDualSwap = snap.dualDisplaySwap;
         if (hdmiSection != null) {
             hdmiSection.setVisibility(snap.hdmiAvailable ? View.VISIBLE : View.GONE);
             if (snap.hdmiAvailable) {
@@ -307,6 +345,16 @@ public class SettingsOverlay {
                 btnEdid720.setTextColor("720p60-audio".equals(em) ? 0xFF38BDF8 : Color.WHITE);
                 btnEdidXga.setTextColor("xga-1024x768".equals(em) ? 0xFF38BDF8 : Color.WHITE);
                 btnEdidVga.setTextColor("vga-640x480".equals(em) ? 0xFF38BDF8 : Color.WHITE);
+            }
+        }
+        if (dualSection != null) {
+            dualSection.setVisibility(snap.dualDisplayAvailable ? View.VISIBLE : View.GONE);
+            if (snap.dualDisplayAvailable) {
+                btnDualMirror.setTextColor("mirror".equals(snap.dualDisplayMode) ? 0xFF38BDF8 : Color.WHITE);
+                btnDualWelcome.setTextColor("welcome".equals(snap.dualDisplayMode) ? 0xFF38BDF8 : Color.WHITE);
+                btnDualHdmi2.setTextColor("hdmi2".equals(snap.dualDisplayMode) ? 0xFF38BDF8 : Color.WHITE);
+                btnDualSwap.setTextColor(snap.dualDisplaySwap ? 0xFF38BDF8 : Color.WHITE);
+                btnDualSwap.setText(snap.dualDisplaySwap ? "Swap TV 1 / TV 2 (Active)" : "Swap TV 1 / TV 2");
             }
         }
 

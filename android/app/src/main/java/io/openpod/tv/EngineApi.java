@@ -36,13 +36,21 @@ public final class EngineApi {
         public final String hdmiEdidMode;
         public final int displayWidth;
         public final int displayHeight;
+        public final boolean dualDisplayAvailable;
+        public final int displayCount;
+        public final String dualDisplayMode;
+        public final boolean dualDisplaySwap;
+        public final int secondaryWidth;
+        public final int secondaryHeight;
 
         public StatusSnapshot(boolean running, String pin, String lanIP, String joinUrl,
                               String roomName, String osLabel, int clientCount,
                               boolean hdmiAvailable, boolean hdmiLocked, int hdmiWidth, int hdmiHeight,
                               double hdmiFps, boolean hdmiAudioPresent, int hdmiAudioRate,
                               boolean hdmiAudioMuted, String hdmiMode, String hdmiEdid,
-                              String hdmiEdidMode, int displayWidth, int displayHeight) {
+                              String hdmiEdidMode, int displayWidth, int displayHeight,
+                              boolean dualDisplayAvailable, int displayCount, String dualDisplayMode,
+                              boolean dualDisplaySwap, int secondaryWidth, int secondaryHeight) {
             this.running = running;
             this.pin = pin;
             this.lanIP = lanIP;
@@ -63,11 +71,18 @@ public final class EngineApi {
             this.hdmiEdidMode = hdmiEdidMode;
             this.displayWidth = displayWidth;
             this.displayHeight = displayHeight;
+            this.dualDisplayAvailable = dualDisplayAvailable;
+            this.displayCount = displayCount;
+            this.dualDisplayMode = dualDisplayMode;
+            this.dualDisplaySwap = dualDisplaySwap;
+            this.secondaryWidth = secondaryWidth;
+            this.secondaryHeight = secondaryHeight;
         }
 
         public static StatusSnapshot offline() {
             return new StatusSnapshot(false, "----", "Offline", "", "", "Android 15", 0,
-                    false, false, 0, 0, 0.0, false, 0, false, "auto", "1080p60-audio", "auto", 0, 0);
+                    false, false, 0, 0, 0.0, false, 0, false, "auto", "1080p60-audio", "auto", 0, 0,
+                    false, 1, "mirror", false, 0, 0);
         }
     }
 
@@ -84,6 +99,7 @@ public final class EngineApi {
             JSONObject obj = new JSONObject(body);
             JSONObject cfg = obj.optJSONObject("config");
             JSONObject hdmi = obj.optJSONObject("hdmi");
+            JSONObject dual = obj.optJSONObject("dualDisplay");
             JSONArray clients = obj.optJSONArray("clients");
             return new StatusSnapshot(
                     true,
@@ -105,7 +121,13 @@ public final class EngineApi {
                     hdmi != null ? hdmi.optString("edid", "1080p60-audio") : "1080p60-audio",
                     hdmi != null ? hdmi.optString("edidMode", "auto") : "auto",
                     hdmi != null ? hdmi.optInt("displayWidth", 0) : 0,
-                    hdmi != null ? hdmi.optInt("displayHeight", 0) : 0
+                    hdmi != null ? hdmi.optInt("displayHeight", 0) : 0,
+                    dual != null && dual.optBoolean("available", false),
+                    dual != null ? dual.optInt("displayCount", 1) : 1,
+                    dual != null ? dual.optString("mode", "mirror") : "mirror",
+                    dual != null && dual.optBoolean("swap", false),
+                    dual != null ? dual.optInt("secondaryWidth", 0) : 0,
+                    dual != null ? dual.optInt("secondaryHeight", 0) : 0
             );
         } catch (Exception ignored) {
             return StatusSnapshot.offline();
@@ -173,13 +195,29 @@ public final class EngineApi {
         return postJson("/api/hdmi/init", null);
     }
 
-    public static String reportDisplayInfo(int width, int height, String name) {
+    public static String reportDisplayInfo(int width, int height, String name,
+                                           int displayCount, int secW, int secH, String secName) {
         try {
             JSONObject obj = new JSONObject();
             obj.put("width", width);
             obj.put("height", height);
             obj.put("name", name != null ? name : "");
+            obj.put("displayCount", displayCount);
+            obj.put("secondaryWidth", secW);
+            obj.put("secondaryHeight", secH);
+            obj.put("secondaryName", secName != null ? secName : "");
             return postJson("/api/display/info", obj);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static String setDualDisplay(String mode, Boolean swap) {
+        try {
+            JSONObject obj = new JSONObject();
+            if (mode != null) obj.put("mode", mode);
+            if (swap != null) obj.put("swap", swap.booleanValue());
+            return postJson("/api/display/dual", obj);
         } catch (Exception ignored) {
             return null;
         }

@@ -60,6 +60,7 @@ public class OpenPodService extends Service {
     private DisplayManager.DisplayListener displayListener;
     private volatile int lastReportedDispW = 0;
     private volatile int lastReportedDispH = 0;
+    private volatile int lastReportedDispCount = 0;
 
     private WindowManager windowManager;
     private View overlayRoot;
@@ -346,29 +347,41 @@ public class OpenPodService extends Service {
         DisplayManager dm = getSystemService(DisplayManager.class);
         if (dm == null) return;
         Display[] displays = dm.getDisplays();
-        Display chosen = null;
+        Display primary = dm.getDisplay(Display.DEFAULT_DISPLAY);
+        Display secondary = null;
+        int activeCount = 0;
         for (Display d : displays) {
-            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && d.getState() == Display.STATE_ON) {
-                chosen = d;
-                break;
+            if (d.getState() == Display.STATE_ON) {
+                activeCount++;
+                if (d.getDisplayId() != Display.DEFAULT_DISPLAY && secondary == null) {
+                    secondary = d;
+                }
             }
         }
-        if (chosen == null) {
-            chosen = dm.getDisplay(Display.DEFAULT_DISPLAY);
+        if (primary == null && displays.length > 0) primary = displays[0];
+        if (primary == null) return;
+        Display.Mode pMode = primary.getMode();
+        if (pMode == null) return;
+        int pw = pMode.getPhysicalWidth();
+        int ph = pMode.getPhysicalHeight();
+        int sw = 0, sh = 0;
+        String sName = "";
+        if (secondary != null) {
+            Display.Mode sMode = secondary.getMode();
+            if (sMode != null) {
+                sw = sMode.getPhysicalWidth();
+                sh = sMode.getPhysicalHeight();
+                sName = secondary.getName() != null ? secondary.getName() : "";
+            }
         }
-        if (chosen == null && displays.length > 0) {
-            chosen = displays[0];
-        }
-        if (chosen == null) return;
-        Display.Mode mode = chosen.getMode();
-        if (mode == null) return;
-        int w = mode.getPhysicalWidth();
-        int h = mode.getPhysicalHeight();
-        if (w <= 0 || h <= 0) return;
-        if (w != lastReportedDispW || h != lastReportedDispH || latestSnapshot.displayWidth == 0) {
-            lastReportedDispW = w;
-            lastReportedDispH = h;
-            EngineApi.reportDisplayInfo(w, h, chosen.getName());
+        if (pw <= 0 || ph <= 0) return;
+        if (activeCount < 1) activeCount = 1;
+        if (pw != lastReportedDispW || ph != lastReportedDispH || activeCount != lastReportedDispCount
+                || latestSnapshot.displayWidth == 0 || latestSnapshot.displayCount != activeCount) {
+            lastReportedDispW = pw;
+            lastReportedDispH = ph;
+            lastReportedDispCount = activeCount;
+            EngineApi.reportDisplayInfo(pw, ph, primary.getName(), activeCount, sw, sh, sName);
         }
     }
 

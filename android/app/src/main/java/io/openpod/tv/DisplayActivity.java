@@ -10,11 +10,13 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -35,7 +37,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 public class DisplayActivity extends Activity {
-    private static final String START_URL = "http://127.0.0.1:8080/";
+    private static final String START_URL = "http://127.0.0.1:8080/?display=1";
+    private static final String URL_DISPLAY_1 = "http://127.0.0.1:8080/?display=1";
+    private static final String URL_DISPLAY_2 = "http://127.0.0.1:8080/?display=2";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private FrameLayout root;
@@ -44,10 +48,12 @@ public class DisplayActivity extends Activity {
     private TextView splashStatus;
     private SettingsOverlay settingsOverlay;
     private final HdmiAudioPlayer hdmiAudioPlayer = new HdmiAudioPlayer();
+    private SecondaryPresentation secondaryPresentation = null;
 
     private volatile boolean pageLoaded = false;
     private volatile boolean stoppedByService = false;
     private volatile boolean activityForeground = false;
+    private String currentMainUrl = URL_DISPLAY_1;
 
     private final BroadcastReceiver stopReceiver = new BroadcastReceiver() {
         @Override
@@ -70,7 +76,7 @@ public class DisplayActivity extends Activity {
                     if (snap.running) {
                         pageLoaded = true;
                         splashStatus.setText("Loading OpenPod Display...");
-                        webView.loadUrl(START_URL);
+                        webView.loadUrl(currentMainUrl);
                     } else {
                         mainHandler.postDelayed(this, 300);
                     }
@@ -95,6 +101,7 @@ public class DisplayActivity extends Activity {
                 hdmiAudioPlayer.setActive(shouldPlay);
                 mainHandler.post(() -> {
                     if (activityForeground && !isFinishing() && !isDestroyed()) {
+                        syncDualDisplay(snap);
                         mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
                         mainHandler.postDelayed(hdmiAudioWatchRunnable, 1500);
                     }
@@ -264,7 +271,60 @@ public class DisplayActivity extends Activity {
         activityForeground = false;
         mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
         hdmiAudioPlayer.stop();
+        dismissSecondary();
         super.onPause();
+    }
+
+    private void syncDualDisplay(EngineApi.StatusSnapshot snap) {
+        String dualMode = snap.dualDisplayMode != null ? snap.dualDisplayMode : "mirror";
+        if ("mirror".equals(dualMode) || !snap.running) {
+            dismissSecondary();
+            if (pageLoaded && !URL_DISPLAY_1.equals(currentMainUrl)) {
+                currentMainUrl = URL_DISPLAY_1;
+                if (webView != null) webView.loadUrl(URL_DISPLAY_1);
+            }
+            return;
+        }
+        Display secDisplay = findSecondaryDisplay();
+        if (secDisplay == null) {
+            dismissSecondary();
+            return;
+        }
+        String wantMain = snap.dualDisplaySwap ? URL_DISPLAY_2 : URL_DISPLAY_1;
+        String wantSec = snap.dualDisplaySwap ? URL_DISPLAY_1 : URL_DISPLAY_2;
+        if (pageLoaded && !wantMain.equals(currentMainUrl)) {
+            currentMainUrl = wantMain;
+            if (webView != null) webView.loadUrl(wantMain);
+        }
+        if (secondaryPresentation != null && (!secondaryPresentation.isShowing()
+                || secondaryPresentation.getDisplay().getDisplayId() != secDisplay.getDisplayId())) {
+            dismissSecondary();
+        }
+        if (secondaryPresentation == null) {
+            secondaryPresentation = new SecondaryPresentation(this, secDisplay);
+            secondaryPresentation.show();
+        }
+        secondaryPresentation.loadDisplayUrl(wantSec);
+    }
+
+    private Display findSecondaryDisplay() {
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm == null) return null;
+        Display[] pres = dm.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION);
+        for (Display d : pres) {
+            if (d.getState() == Display.STATE_ON && d.getDisplayId() != Display.DEFAULT_DISPLAY) {
+                return d;
+            }
+        }
+        return null;
+    }
+
+    private void dismissSecondary() {
+        if (secondaryPresentation != null) {
+            try { secondaryPresentation.destroyWebView(); } catch (Exception ignored) {}
+            try { secondaryPresentation.dismiss(); } catch (Exception ignored) {}
+            secondaryPresentation = null;
+        }
     }
 
     @Override
@@ -311,6 +371,7 @@ public class DisplayActivity extends Activity {
         mainHandler.removeCallbacks(waitEngineRunnable);
         mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
         hdmiAudioPlayer.stop();
+        dismissSecondary();
         try { unregisterReceiver(stopReceiver); } catch (Exception ignored) {}
         if (webView != null) {
             webView.destroy();

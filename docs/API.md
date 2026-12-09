@@ -10,7 +10,7 @@ All Pod HTTP endpoints are served on the `-http` listener (default `:8080`, boun
 
 | Method | Endpoint | Description |
 | --- | --- | --- |
-| `GET` | `/api/status` | Full JSON state snapshot (`config`, current 4-digit `pin`, `lanIP`, `joinUrl`, `os`, connected `clients`, live `hdmi` object, `calendar`, dynamic `capabilities` including `hdmiIn`). |
+| `GET` | `/api/status` | Full JSON state snapshot (`config`, current 4-digit `pin`, `lanIP`, `joinUrl`, `os`, connected `clients`, live `hdmi` object, `dualDisplay` object, `calendar`, dynamic `capabilities` including `hdmiIn` and `dualDisplay`). |
 | `GET` | `/api/qr.svg` | Dynamically generated ISO/IEC 18004 QR code SVG encoding `https://<lan-ip>:8443/join.html?pin=<pin>` for instant scan-and-join. |
 | `GET` | `/join` or `/join.html` | On HTTP `:8080`, returns `302 Found` redirecting cleanly to `https://<lan-ip>:8443/join.html` while preserving `?pin=` and `?name=` query parameters. |
 
@@ -32,7 +32,8 @@ All Pod HTTP endpoints are served on the `-http` listener (default `:8080`, boun
 | `POST` | `/api/hdmi/audio` | Mute or unmute TV HDMI-IN stereo playback (`{"muted":true\|false}` or query `?mute=1\|0`). |
 | `POST` | `/api/hdmi/edid` | Set HDMI-IN resolution profile (`{"profile":"auto"\|"1080p60-audio"\|"720p60-audio"\|"xga-1024x768"\|"vga-640x480"}`) and trigger `TC358840` EDID + HPD renegotiation. |
 | `POST` | `/api/hdmi/init` | Re-initialize the front-panel `TC358840` bridge and toggle HPD (`POST /reinit`). |
-| `POST` | `/api/display/info` | Receive attached TV physical mode (`{"width":int,"height":int,"name":string}`) from `DisplayManager` so `"auto"` selects the highest matching EDID up to `1080p60`. |
+| `POST` | `/api/display/info` | Receive attached TV physical modes (`width`, `height`, `name`, `displayCount`, `secondaryWidth`, `secondaryHeight`, `secondaryName`) from `DisplayManager` so `"auto"` selects the highest matching EDID up to `1080p60` and sets `capabilities.dualDisplay` when `displayCount >= 2`. |
+| `POST` | `/api/display/dual` | Switch Dual-Display layout (`{"mode":"mirror"\|"welcome"\|"hdmi2","swap":true\|false}`) when `capabilities.dualDisplay` is `true` (defaults to `mirror`, keeping single-TV behavior unchanged). |
 
 ### Local HDMI-IN Daemon Loopback (`127.0.0.1:8085`, `daemon/pod-hdmi-daemon.c`)
 
@@ -49,7 +50,7 @@ When running on the camera-enabled Android 15 kernel (`CONFIG_MSMB_CAMERA=y`), t
 
 Connect via `ws://127.0.0.1:8080/ws` (in-app display WebView) or `wss://<pod-ip>:8443/ws` (LAN presenter browsers):
 
-- **Display client:** `/ws?role=display`
+- **Display client:** `/ws?role=display` (and `/ws?role=display2` for secondary Presentation webviews, receiving `state`/`annotation` broadcasts without intercepting primary WebRTC offers)
 - **Presenter client:** `/ws?role=client&name=<display-name>&pin=<4-digit-key>`
 
 Key JSON message types:
