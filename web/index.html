@@ -34,10 +34,11 @@
 
       <div class="proto-row">
         <span class="pill" id="pillWebrtc"><span class="dot blue"></span>Browser WebRTC</span>
-        <span class="pill" id="pillHdmi"><span class="dot amber" id="hdmiDot"></span><span id="hdmiPillText">HDMI-IN Phase 2</span></span>
+        <span class="pill" id="pillHdmi" style="display:none"><span class="dot amber" id="hdmiDot"></span><span id="hdmiPillText">HDMI-IN</span></span>
         <span class="pill" id="connectedPill" style="display:none"><span class="dot green"></span><span id="connectedText"></span></span>
       </div>
-      <div style="margin-top:4px">
+      <div class="row" style="margin-top:4px">
+        <button class="icon-btn" id="btnShowHdmiIdle" style="display:none;border-color:var(--emerald);color:#6ee7b7">Show HDMI-IN</button>
         <button class="icon-btn" id="btnIdleSettings" style="display:none">Settings</button>
       </div>
     </div>
@@ -50,9 +51,9 @@
           <div class="sched-title">Open Collaboration Session</div>
         </div>
       </div>
-      <div class="sched-item" id="hdmiCard" style="margin-top:auto">
+      <div class="sched-item" id="hdmiCard" style="display:none;margin-top:auto">
         <div class="sched-time">Wired Input (TC358840)</div>
-        <div class="sched-title" id="hdmiCardText">Waiting for HDMI signal...</div>
+        <div class="sched-title" id="hdmiCardText">Ready for HDMI-IN source</div>
       </div>
     </aside>
   </div>
@@ -65,6 +66,7 @@
         <span class="pill" id="stagePin">PIN: ----</span>
       </div>
       <div class="row">
+        <button class="icon-btn" id="btnToggleHdmiAudio" style="display:none">Audio: Unmuted</button>
         <button class="icon-btn" id="btnToggleMod">Moderator</button>
         <button class="icon-btn" id="btnClearAnnot">Clear Ink</button>
         <button class="icon-btn" id="btnFullscreen">Fullscreen</button>

@@ -9,6 +9,7 @@ import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.hardware.display.DisplayManager;
 import android.net.ConnectivityManager;
 import android.net.LinkProperties;
 import android.net.Network;
@@ -18,6 +19,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -55,6 +57,9 @@ public class OpenPodService extends Service {
     private Process engineProcess;
     private Thread supervisorThread;
     private ConnectivityManager.NetworkCallback netCallback;
+    private DisplayManager.DisplayListener displayListener;
+    private volatile int lastReportedDispW = 0;
+    private volatile int lastReportedDispH = 0;
 
     private WindowManager windowManager;
     private View overlayRoot;
@@ -78,6 +83,7 @@ public class OpenPodService extends Service {
         super.onCreate();
         windowManager = getSystemService(WindowManager.class);
         registerNetworkWatcher();
+        registerDisplayWatcher();
     }
 
     @Override
@@ -145,6 +151,9 @@ public class OpenPodService extends Service {
                 }
                 EngineApi.StatusSnapshot snap = EngineApi.fetchStatus();
                 latestSnapshot = snap;
+                if (snap.running && (snap.displayWidth == 0 || snap.displayHeight == 0)) {
+                    reportAttachedDisplaySync();
+                }
                 updateNotification(snap);
                 mainHandler.post(this::refreshOverlayText);
                 Thread.sleep(3000);
@@ -303,6 +312,63 @@ public class OpenPodService extends Service {
             cm.registerDefaultNetworkCallback(netCallback);
         } catch (Exception e) {
             Log.w(TAG, "NetworkCallback registration failed", e);
+        }
+    }
+
+    private void registerDisplayWatcher() {
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm == null) return;
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override
+            public void onDisplayAdded(int displayId) {
+                reportAttachedDisplayAsync();
+            }
+
+            @Override
+            public void onDisplayRemoved(int displayId) {
+                reportAttachedDisplayAsync();
+            }
+
+            @Override
+            public void onDisplayChanged(int displayId) {
+                reportAttachedDisplayAsync();
+            }
+        };
+        dm.registerDisplayListener(displayListener, mainHandler);
+    }
+
+    private void reportAttachedDisplayAsync() {
+        if (!shouldRun.get()) return;
+        new Thread(this::reportAttachedDisplaySync, "openpod-disp-report").start();
+    }
+
+    private void reportAttachedDisplaySync() {
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm == null) return;
+        Display[] displays = dm.getDisplays();
+        Display chosen = null;
+        for (Display d : displays) {
+            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && d.getState() == Display.STATE_ON) {
+                chosen = d;
+                break;
+            }
+        }
+        if (chosen == null) {
+            chosen = dm.getDisplay(Display.DEFAULT_DISPLAY);
+        }
+        if (chosen == null && displays.length > 0) {
+            chosen = displays[0];
+        }
+        if (chosen == null) return;
+        Display.Mode mode = chosen.getMode();
+        if (mode == null) return;
+        int w = mode.getPhysicalWidth();
+        int h = mode.getPhysicalHeight();
+        if (w <= 0 || h <= 0) return;
+        if (w != lastReportedDispW || h != lastReportedDispH || latestSnapshot.displayWidth == 0) {
+            lastReportedDispW = w;
+            lastReportedDispH = h;
+            EngineApi.reportDisplayInfo(w, h, chosen.getName());
         }
     }
 
@@ -475,6 +541,10 @@ public class OpenPodService extends Service {
         ConnectivityManager cm = getSystemService(ConnectivityManager.class);
         if (cm != null && netCallback != null) {
             try { cm.unregisterNetworkCallback(netCallback); } catch (Exception ignored) {}
+        }
+        DisplayManager dm = getSystemService(DisplayManager.class);
+        if (dm != null && displayListener != null) {
+            try { dm.unregisterDisplayListener(displayListener); } catch (Exception ignored) {}
         }
         shouldRun.set(false);
         if (supervisorThread != null) supervisorThread.interrupt();

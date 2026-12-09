@@ -8,6 +8,13 @@
   const btnDisconnect = document.getElementById('btnDisconnect');
   const drawPad = document.getElementById('drawPad');
   const padCtx = drawPad.getContext('2d');
+  const secHdmiControl = document.getElementById('secHdmiControl');
+  const secHdmiEdid = document.getElementById('secHdmiEdid');
+  const lblHdmiState = document.getElementById('lblHdmiState');
+  const lblHdmiEdid = document.getElementById('lblHdmiEdid');
+  const btnHdmiAudio = document.getElementById('btnHdmiAudio');
+  const btnHdmiInit = document.getElementById('btnHdmiInit');
+  let latestHdmi = null;
 
   let ws = null;
   let pc = null;
@@ -52,6 +59,32 @@
         setTimeout(resizePad, 50);
       } else if (msg.type === 'state') {
         document.getElementById('joinRoom').textContent = msg.config.roomName;
+        const hasHdmi = !!(msg.capabilities && msg.capabilities.hdmiIn && msg.hdmi && msg.hdmi.available);
+        latestHdmi = hasHdmi ? msg.hdmi : null;
+        if (secHdmiControl) secHdmiControl.style.display = hasHdmi ? 'flex' : 'none';
+        if (secHdmiEdid) secHdmiEdid.style.display = hasHdmi ? 'flex' : 'none';
+        if (hasHdmi) {
+          if (lblHdmiState) {
+            lblHdmiState.textContent = msg.hdmi.locked
+              ? `HDMI-IN Control (${msg.hdmi.width}x${msg.hdmi.height}, mode: ${msg.hdmi.mode})`
+              : `HDMI-IN Control (No signal, mode: ${msg.hdmi.mode})`;
+          }
+          if (lblHdmiEdid) {
+            const tvRes = (msg.hdmi.displayWidth > 0 && msg.hdmi.displayHeight > 0)
+              ? `, TV ${msg.hdmi.displayWidth}x${msg.hdmi.displayHeight}`
+              : '';
+            const modeTag = msg.hdmi.edidMode || msg.hdmi.edid || 'auto';
+            lblHdmiEdid.textContent = `HDMI-IN Resolution (${modeTag} -> ${msg.hdmi.edid || '1080p60-audio'}${tvRes})`;
+          }
+          if (btnHdmiAudio) btnHdmiAudio.textContent = msg.hdmi.audioMuted ? 'Unmute Audio' : 'Mute Audio';
+          document.querySelectorAll('[data-hdmi-mode]').forEach(b => {
+            b.style.borderColor = (b.getAttribute('data-hdmi-mode') === msg.hdmi.mode) ? 'var(--accent)' : '';
+          });
+          const activeEdidMode = msg.hdmi.edidMode || msg.hdmi.edid || 'auto';
+          document.querySelectorAll('[data-edid]').forEach(b => {
+            b.style.borderColor = (b.getAttribute('data-edid') === activeEdidMode) ? 'var(--accent)' : '';
+          });
+        }
       } else if (msg.type === 'answer' && pc) {
         await pc.setRemoteDescription(new RTCSessionDescription(msg.sdp));
       } else if (msg.type === 'ice' && pc && msg.candidate) {
@@ -169,6 +202,43 @@
     padCtx.clearRect(0, 0, drawPad.width, drawPad.height);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'annotate_clear' }));
   };
+
+  document.querySelectorAll('[data-hdmi-mode]').forEach(b => {
+    b.onclick = () => {
+      fetch('/api/hdmi/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: b.getAttribute('data-hdmi-mode') })
+      });
+    };
+  });
+
+  if (btnHdmiAudio) {
+    btnHdmiAudio.onclick = () => {
+      const nextMuted = !(latestHdmi && latestHdmi.audioMuted);
+      fetch('/api/hdmi/audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted: nextMuted })
+      });
+    };
+  }
+
+  if (btnHdmiInit) {
+    btnHdmiInit.onclick = () => {
+      fetch('/api/hdmi/init', { method: 'POST' });
+    };
+  }
+
+  document.querySelectorAll('[data-edid]').forEach(b => {
+    b.onclick = () => {
+      fetch('/api/hdmi/edid', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ profile: b.getAttribute('data-edid') })
+      });
+    };
+  });
 
   const qs = new URLSearchParams(location.search);
   const qName = (qs.get('name') || '').trim();

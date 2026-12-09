@@ -46,6 +46,32 @@
             <button class="btn btn-ghost" id="btnClearInk">Clear Ink</button>
           </div>
         </div>
+
+        <div class="field" id="secHdmiControl" style="display:none">
+          <label id="lblHdmiState">HDMI-IN Control</label>
+          <div class="row">
+            <button class="btn btn-ghost" data-hdmi-mode="auto" style="flex:1">Auto</button>
+            <button class="btn btn-ghost" data-hdmi-mode="pinned" style="flex:1">Pin</button>
+            <button class="btn btn-ghost" data-hdmi-mode="hidden" style="flex:1">Hide</button>
+          </div>
+          <div class="row">
+            <button class="btn btn-ghost" id="btnHdmiAudio" style="flex:1">Mute Audio</button>
+            <button class="btn btn-ghost" id="btnHdmiInit" style="flex:1">Re-init HDMI-IN</button>
+          </div>
+        </div>
+
+        <div class="field" id="secHdmiEdid" style="display:none">
+          <label id="lblHdmiEdid">HDMI-IN Resolution</label>
+          <div class="row">
+            <button class="btn btn-ghost" data-edid="auto" style="flex:1">Auto (Match TV)</button>
+            <button class="btn btn-ghost" data-edid="1080p60-audio" style="flex:1">1080p60</button>
+            <button class="btn btn-ghost" data-edid="720p60-audio" style="flex:1">720p60</button>
+          </div>
+          <div class="row">
+            <button class="btn btn-ghost" data-edid="xga-1024x768" style="flex:1">1024x768</button>
+            <button class="btn btn-ghost" data-edid="vga-640x480" style="flex:1">640x480</button>
+          </div>
+        </div>
       </div>
     </div>
   </main>

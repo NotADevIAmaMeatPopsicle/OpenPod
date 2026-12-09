@@ -28,6 +28,17 @@ public class SettingsOverlay {
     private TextView diagText;
     private Button btnOverlayPerm;
     private Button btnFirstFocus;
+    private LinearLayout hdmiSection;
+    private Button btnHdmiAuto;
+    private Button btnHdmiPin;
+    private Button btnHdmiHide;
+    private Button btnHdmiMute;
+    private Button btnEdidAuto;
+    private Button btnEdid1080;
+    private Button btnEdid720;
+    private Button btnEdidXga;
+    private Button btnEdidVga;
+    private boolean latestHdmiMuted = false;
     private Switch swKeepBg;
     private Switch swShowInd;
     private Switch swBoot;
@@ -82,6 +93,12 @@ public class SettingsOverlay {
         if (btnFirstFocus != null) {
             btnFirstFocus.post(btnFirstFocus::requestFocus);
         }
+        new Thread(() -> {
+            EngineApi.StatusSnapshot fresh = EngineApi.fetchStatus();
+            rootContainer.post(() -> {
+                if (isOpen()) applySnapshot(fresh);
+            });
+        }, "openpod-settings-refresh").start();
     }
 
     public void close() {
@@ -151,6 +168,63 @@ public class SettingsOverlay {
         addWeighted(actRow2, btnStopAll, 1f, 8);
         drawer.addView(actRow2, rowMargin());
 
+        hdmiSection = new LinearLayout(ctx);
+        hdmiSection.setOrientation(LinearLayout.VERTICAL);
+        hdmiSection.setVisibility(View.GONE);
+        hdmiSection.addView(sectionTitle("HDMI-IN Control"));
+
+        LinearLayout hdmiModeRow = new LinearLayout(ctx);
+        hdmiModeRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnHdmiAuto = makeBtn("HDMI: Auto");
+        btnHdmiAuto.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiMode("auto"), "HDMI-IN mode set to Auto"));
+        btnHdmiPin = makeBtn("HDMI: Pin");
+        btnHdmiPin.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiMode("pinned"), "HDMI-IN pinned on stage"));
+        btnHdmiHide = makeBtn("HDMI: Hide");
+        btnHdmiHide.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiMode("hidden"), "HDMI-IN hidden"));
+        addWeighted(hdmiModeRow, btnHdmiAuto, 1f, 0);
+        addWeighted(hdmiModeRow, btnHdmiPin, 1f, 6);
+        addWeighted(hdmiModeRow, btnHdmiHide, 1f, 6);
+        hdmiSection.addView(hdmiModeRow, rowMargin());
+
+        LinearLayout hdmiActRow = new LinearLayout(ctx);
+        hdmiActRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnHdmiMute = makeBtn("Mute Audio");
+        btnHdmiMute.setOnClickListener(v -> {
+            boolean targetMute = !latestHdmiMuted;
+            runHdmiAction(() -> EngineApi.setHdmiAudioMuted(targetMute),
+                    targetMute ? "HDMI-IN audio muted" : "HDMI-IN audio unmuted");
+        });
+        Button btnHdmiReinit = makeBtn("Re-init HDMI-IN");
+        btnHdmiReinit.setOnClickListener(v -> runHdmiAction(EngineApi::reinitHdmi, "Re-initializing TC358840 bridge"));
+        addWeighted(hdmiActRow, btnHdmiMute, 1f, 0);
+        addWeighted(hdmiActRow, btnHdmiReinit, 1f, 8);
+        hdmiSection.addView(hdmiActRow, rowMargin());
+
+        LinearLayout hdmiEdidRow1 = new LinearLayout(ctx);
+        hdmiEdidRow1.setOrientation(LinearLayout.HORIZONTAL);
+        btnEdidAuto = makeBtn("EDID: Auto");
+        btnEdidAuto.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiEdid("auto"), "HDMI-IN set to Auto (Match TV)"));
+        btnEdid1080 = makeBtn("1080p60");
+        btnEdid1080.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiEdid("1080p60-audio"), "EDID set to 1080p60 Audio"));
+        btnEdid720 = makeBtn("720p60");
+        btnEdid720.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiEdid("720p60-audio"), "EDID set to 720p60 Audio"));
+        addWeighted(hdmiEdidRow1, btnEdidAuto, 1f, 0);
+        addWeighted(hdmiEdidRow1, btnEdid1080, 1f, 6);
+        addWeighted(hdmiEdidRow1, btnEdid720, 1f, 6);
+        hdmiSection.addView(hdmiEdidRow1, rowMargin());
+
+        LinearLayout hdmiEdidRow2 = new LinearLayout(ctx);
+        hdmiEdidRow2.setOrientation(LinearLayout.HORIZONTAL);
+        btnEdidXga = makeBtn("1024x768");
+        btnEdidXga.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiEdid("xga-1024x768"), "EDID set to 1024x768"));
+        btnEdidVga = makeBtn("640x480");
+        btnEdidVga.setOnClickListener(v -> runHdmiAction(() -> EngineApi.setHdmiEdid("vga-640x480"), "EDID set to 640x480"));
+        addWeighted(hdmiEdidRow2, btnEdidXga, 1f, 0);
+        addWeighted(hdmiEdidRow2, btnEdidVga, 1f, 8);
+        hdmiSection.addView(hdmiEdidRow2, rowMargin());
+
+        drawer.addView(hdmiSection);
+
         drawer.addView(sectionTitle("Background & Startup"));
         swKeepBg = makeSwitch("Keep running in background");
         swKeepBg.setOnCheckedChangeListener((b, checked) -> Prefs.setKeepRunningInBackground(ctx, checked));
@@ -188,18 +262,53 @@ public class SettingsOverlay {
     }
 
     private void syncFromState() {
-        EngineApi.StatusSnapshot snap = OpenPodService.getLatestSnapshot();
+        applySnapshot(OpenPodService.getLatestSnapshot());
+    }
+
+    private void applySnapshot(EngineApi.StatusSnapshot snap) {
         long up = OpenPodService.getUptimeSeconds();
         boolean canOverlay = Settings.canDrawOverlays(ctx);
-        String hdmiStr = snap.hdmiAvailable ? "Available" : "Offline (Phase 2 camera kernel)";
+        String hdmiStr;
+        String tvStr = (snap.displayWidth > 0 && snap.displayHeight > 0)
+                ? "TV: " + snap.displayWidth + "x" + snap.displayHeight + "   •   "
+                : "";
+        if (!snap.hdmiAvailable) {
+            hdmiStr = "Offline";
+        } else if (snap.hdmiLocked) {
+            String fpsTxt = snap.hdmiFps > 0 ? String.format(java.util.Locale.US, " @ %.1f fps", snap.hdmiFps) : "";
+            String audTxt = snap.hdmiAudioPresent
+                    ? (snap.hdmiAudioMuted ? "Audio Muted" : snap.hdmiAudioRate + " Hz")
+                    : "Video Only";
+            hdmiStr = snap.hdmiWidth + "x" + snap.hdmiHeight + fpsTxt + " (" + audTxt + ", " + snap.hdmiMode + ", EDID: " + snap.hdmiEdidMode + " -> " + snap.hdmiEdid + ")";
+        } else {
+            hdmiStr = "Ready (No signal, " + snap.hdmiMode + ", EDID: " + snap.hdmiEdidMode + " -> " + snap.hdmiEdid + ")";
+        }
         diagText.setText(
                 "Engine: " + (snap.running ? "Running (" + up + "s uptime)" : "Starting...") + "\n"
                         + "LAN IP: " + snap.lanIP + "   •   PIN: " + snap.pin + "\n"
                         + "Join URL: " + (snap.joinUrl.isEmpty() ? "N/A" : snap.joinUrl) + "\n"
-                        + "Presenters: " + snap.clientCount + "   •   HDMI-IN: " + hdmiStr + "\n"
+                        + tvStr + "Presenters: " + snap.clientCount + "\n"
+                        + "HDMI-IN: " + hdmiStr + "\n"
                         + "Overlay Badge Permission: " + (canOverlay ? "Granted" : "Not Granted")
         );
         btnOverlayPerm.setVisibility(canOverlay ? View.GONE : View.VISIBLE);
+
+        latestHdmiMuted = snap.hdmiAudioMuted;
+        if (hdmiSection != null) {
+            hdmiSection.setVisibility(snap.hdmiAvailable ? View.VISIBLE : View.GONE);
+            if (snap.hdmiAvailable) {
+                btnHdmiAuto.setTextColor("auto".equals(snap.hdmiMode) ? 0xFF38BDF8 : Color.WHITE);
+                btnHdmiPin.setTextColor(("pinned".equals(snap.hdmiMode) || "persistent".equals(snap.hdmiMode)) ? 0xFF38BDF8 : Color.WHITE);
+                btnHdmiHide.setTextColor("hidden".equals(snap.hdmiMode) ? 0xFF38BDF8 : Color.WHITE);
+                btnHdmiMute.setText(snap.hdmiAudioMuted ? "Unmute Audio" : "Mute Audio");
+                String em = snap.hdmiEdidMode != null ? snap.hdmiEdidMode : snap.hdmiEdid;
+                btnEdidAuto.setTextColor("auto".equals(em) ? 0xFF38BDF8 : Color.WHITE);
+                btnEdid1080.setTextColor("1080p60-audio".equals(em) ? 0xFF38BDF8 : Color.WHITE);
+                btnEdid720.setTextColor("720p60-audio".equals(em) ? 0xFF38BDF8 : Color.WHITE);
+                btnEdidXga.setTextColor("xga-1024x768".equals(em) ? 0xFF38BDF8 : Color.WHITE);
+                btnEdidVga.setTextColor("vga-640x480".equals(em) ? 0xFF38BDF8 : Color.WHITE);
+            }
+        }
 
         swKeepBg.setChecked(Prefs.isKeepRunningInBackground(ctx));
         swShowInd.setChecked(Prefs.isShowBackgroundIndicator(ctx));
@@ -213,6 +322,17 @@ public class SettingsOverlay {
         etMqttUser.setText(Prefs.getMqttUser(ctx));
         etMqttPass.setText(Prefs.getMqttPass(ctx));
         setFeedback("");
+    }
+
+    private void runHdmiAction(java.util.function.Supplier<String> action, String okMsg) {
+        new Thread(() -> {
+            String res = action.get();
+            EngineApi.StatusSnapshot fresh = EngineApi.fetchStatus();
+            rootContainer.post(() -> {
+                applySnapshot(fresh);
+                setFeedback(res != null ? okMsg : "HDMI-IN action failed");
+            });
+        }, "openpod-hdmi-act").start();
     }
 
     private void runApi(String path, String okMsg) {

@@ -23,6 +23,8 @@
   let hdmiTile = null;
   let lastQrKey = '';
   let hdmiDocked = false;
+  let hdmiMutedByDock = false;
+  let lastHdmiShowSeq = -1;
   let lastActiveTs = Date.now();
   const CHROME_HIDE_MS = 3000;
   let chromeTimer = null;
@@ -128,20 +130,57 @@
   setInterval(updateClock, 1000);
   updateClock();
 
+  function restoreHdmiView() {
+    hdmiDocked = false;
+    if (state && state.hdmi && state.hdmi.mode === 'hidden') {
+      fetch('/api/hdmi/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: 'auto' })
+      });
+    }
+    if (hdmiMutedByDock) {
+      hdmiMutedByDock = false;
+      fetch('/api/hdmi/audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted: false })
+      });
+    }
+    syncLayout();
+  }
+
   function ensureHdmiTile() {
     if (hdmiTile) return hdmiTile;
     const div = document.createElement('div');
     div.className = 'tile hdmi';
     div.innerHTML = `
-      <img id="hdmiImg" src="/stream/hdmi.mjpg" alt="HDMI-IN Live">
-      <div class="tile-badge"><span class="dot green"></span><span id="hdmiBadgeText">HDMI-IN · 1080p60</span></div>
+      <img id="hdmiImg" src="/stream/hdmi.mjpg?t=${Date.now()}" alt="HDMI-IN Live">
+      <div class="tile-badge"><span class="dot green"></span><span id="hdmiBadgeText">HDMI-IN · 1080p</span></div>
       <div class="tile-actions">
+        <button class="icon-btn" id="btnMuteHdmiTile">Audio</button>
         <button class="icon-btn" id="btnDockHdmi">Dock</button>
       </div>
     `;
+    div.querySelector('#btnMuteHdmiTile').onclick = () => {
+      hdmiMutedByDock = false;
+      const nextMuted = !(state && state.hdmi && state.hdmi.audioMuted);
+      fetch('/api/hdmi/audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted: nextMuted })
+      });
+    };
     div.querySelector('#btnDockHdmi').onclick = () => {
       hdmiDocked = true;
-      fetch('/api/hdmi/audio?mute=1');
+      if (state && state.hdmi && !state.hdmi.audioMuted) {
+        hdmiMutedByDock = true;
+        fetch('/api/hdmi/audio', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ muted: true })
+        });
+      }
       syncLayout();
     };
     hdmiTile = div;
@@ -159,16 +198,25 @@
   function syncLayout() {
     if (!state) return;
     const hasWireless = Array.from(peers.values()).some(p => !p.docked);
-    const hdmiLocked = state.hdmi && state.hdmi.locked;
-    const showHdmi = hdmiLocked && !hdmiDocked && (state.hdmi.mode === 'persistent' || !hasWireless);
+    const hdmiAvail = !!(state.capabilities && state.capabilities.hdmiIn && state.hdmi && state.hdmi.available);
+    const hdmiLocked = hdmiAvail && state.hdmi.locked && state.hdmi.mode !== 'hidden';
+    if (!hdmiLocked && hdmiDocked) hdmiDocked = false;
+    const hdmiPinned = state.hdmi && (state.hdmi.mode === 'pinned' || state.hdmi.mode === 'persistent');
+    const showHdmi = hdmiLocked && !hdmiDocked && (hdmiPinned || !hasWireless);
 
     if (showHdmi) {
       const t = ensureHdmiTile();
       if (!t.parentNode) tileGrid.prepend(t);
       const badge = t.querySelector('#hdmiBadgeText');
       if (badge) {
+        const fps = state.hdmi.fps > 0 ? ` · ${state.hdmi.fps.toFixed(0)} fps` : '';
         const aud = state.hdmi.audioPresent ? (state.hdmi.audioMuted ? ' · MUTED' : ' · AUDIO') : '';
-        badge.textContent = `HDMI-IN · ${state.hdmi.width}x${state.hdmi.height}${aud}`;
+        badge.textContent = `HDMI-IN · ${state.hdmi.width}x${state.hdmi.height}${fps}${aud}`;
+      }
+      const muteTileBtn = t.querySelector('#btnMuteHdmiTile');
+      if (muteTileBtn) {
+        muteTileBtn.style.display = state.hdmi.audioPresent ? 'inline-block' : 'none';
+        muteTileBtn.textContent = state.hdmi.audioMuted ? 'Unmute' : 'Mute';
       }
     } else {
       removeHdmiTile();
@@ -181,7 +229,7 @@
       const chip = document.createElement('button');
       chip.className = 'dock-chip';
       chip.textContent = 'Restore HDMI-IN';
-      chip.onclick = () => { hdmiDocked = false; syncLayout(); };
+      chip.onclick = () => restoreHdmiView();
       dockBar.appendChild(chip);
     }
     for (const [, p] of peers.entries()) {
@@ -406,21 +454,70 @@
           renderModPanel();
           updateConnectedClients(msg.clients);
 
+          const pillHdmi = document.getElementById('pillHdmi');
+          const hdmiCard = document.getElementById('hdmiCard');
           const dot = document.getElementById('hdmiDot');
           const txt = document.getElementById('hdmiPillText');
           const card = document.getElementById('hdmiCardText');
-          if (msg.hdmi && msg.hdmi.locked) {
+          const btnAudio = document.getElementById('btnToggleHdmiAudio');
+          const btnShowIdle = document.getElementById('btnShowHdmiIdle');
+          const hasHdmiCap = !!(msg.capabilities && msg.capabilities.hdmiIn && msg.hdmi && msg.hdmi.available);
+          if (hasHdmiCap && typeof msg.hdmi.showSeq === 'number') {
+            if (lastHdmiShowSeq >= 0 && msg.hdmi.showSeq !== lastHdmiShowSeq) {
+              hdmiDocked = false;
+              if (hdmiMutedByDock) {
+                hdmiMutedByDock = false;
+                fetch('/api/hdmi/audio', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ muted: false })
+                });
+              }
+            }
+            lastHdmiShowSeq = msg.hdmi.showSeq;
+          }
+          if (pillHdmi) pillHdmi.style.display = hasHdmiCap ? '' : 'none';
+          if (hdmiCard) hdmiCard.style.display = hasHdmiCap ? '' : 'none';
+          if (hasHdmiCap && msg.hdmi.locked) {
             dot.className = 'dot green';
             txt.textContent = `HDMI-IN ${msg.hdmi.width}x${msg.hdmi.height}`;
-            card.textContent = `Locked ${msg.hdmi.width}x${msg.hdmi.height} (${msg.hdmi.audioPresent ? msg.hdmi.audioRate + ' Hz Audio' : 'Video Only'})`;
-          } else if (msg.hdmi && msg.hdmi.available) {
-            dot.className = 'dot amber';
-            txt.textContent = 'HDMI-IN Ready';
-            card.textContent = 'Plug any 1080p source into front HDMI-IN';
+            const fpsTxt = msg.hdmi.fps > 0 ? ` · ${msg.hdmi.fps.toFixed(0)} fps` : '';
+            const audTxt = msg.hdmi.audioPresent ? (msg.hdmi.audioMuted ? ' · Muted' : ` · ${msg.hdmi.audioRate} Hz`) : ' · Video Only';
+            const retTxt = (hdmiDocked || msg.hdmi.mode === 'hidden') ? ' · Click to show' : '';
+            card.textContent = `Locked ${msg.hdmi.width}x${msg.hdmi.height}${fpsTxt}${audTxt}${retTxt}`;
+            if (btnShowIdle) {
+              btnShowIdle.style.display = 'inline-block';
+              btnShowIdle.textContent = `Show HDMI-IN (${msg.hdmi.width}x${msg.hdmi.height})`;
+              btnShowIdle.onclick = () => restoreHdmiView();
+            }
+            if (hdmiCard) {
+              hdmiCard.style.cursor = 'pointer';
+              hdmiCard.style.borderColor = 'var(--emerald)';
+              hdmiCard.onclick = () => restoreHdmiView();
+            }
+            if (pillHdmi) {
+              pillHdmi.style.cursor = 'pointer';
+              pillHdmi.onclick = () => restoreHdmiView();
+            }
+            if (btnAudio) {
+              btnAudio.style.display = msg.hdmi.audioPresent ? 'inline-block' : 'none';
+              btnAudio.textContent = msg.hdmi.audioMuted ? 'Audio: Muted' : 'Audio: Unmuted';
+            }
           } else {
             dot.className = 'dot amber';
-            txt.textContent = 'HDMI-IN Phase 2';
-            card.textContent = 'Front-panel HDMI-IN capture planned for Phase 2 camera kernel';
+            txt.textContent = 'HDMI-IN Ready';
+            card.textContent = 'Plug source into front HDMI-IN';
+            if (btnShowIdle) btnShowIdle.style.display = 'none';
+            if (hdmiCard) {
+              hdmiCard.style.cursor = '';
+              hdmiCard.style.borderColor = '';
+              hdmiCard.onclick = null;
+            }
+            if (pillHdmi) {
+              pillHdmi.style.cursor = '';
+              pillHdmi.onclick = null;
+            }
+            if (btnAudio) btnAudio.style.display = 'none';
           }
           syncLayout();
           break;
@@ -453,6 +550,18 @@
     annotCtx.clearRect(0, 0, annotCanvas.width, annotCanvas.height);
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'annotate_clear' }));
   };
+  const btnToggleHdmiAudio = document.getElementById('btnToggleHdmiAudio');
+  if (btnToggleHdmiAudio) {
+    btnToggleHdmiAudio.onclick = () => {
+      const nextMuted = !(state && state.hdmi && state.hdmi.audioMuted);
+      fetch('/api/hdmi/audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted: nextMuted })
+      });
+      showStageChrome();
+    };
+  }
   if (btnFullscreen) btnFullscreen.onclick = () => toggleFullscreen();
   const btnNativeSettings = document.getElementById('btnNativeSettings');
   const btnIdleSettings = document.getElementById('btnIdleSettings');
@@ -473,6 +582,14 @@
   document.getElementById('btnClearAll').onclick = () => {
     fetch('/api/clear');
     hdmiDocked = true;
+    if (state && state.hdmi && state.hdmi.locked && !state.hdmi.audioMuted) {
+      hdmiMutedByDock = true;
+      fetch('/api/hdmi/audio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ muted: true })
+      });
+    }
     syncLayout();
   };
 

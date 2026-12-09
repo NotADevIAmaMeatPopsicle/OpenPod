@@ -6,7 +6,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-- Phase 2 front-panel HDMI-IN (`TC358840`) integration planned once the camera kernel is packaged in `Solstice-Pod-Android`.
+### Added
+- Phase 2 front-panel HDMI-IN root daemon (`daemon/pod-hdmi-daemon.c`) listening on `127.0.0.1:8085` with `TC358840` CCI bridge setup, `msm_camera_v2` ION capture (`CSIPHY0 -> CSID0 -> VFE0 RDI0 -> ISPIF`), pure-C Baseline YCbCr 4:2:2 `UYVY` JPEG encoder (`/stream.mjpg`), ALSA `QUAT_MI2S_TX` 48 kHz stereo capture (`/audio.pcm`), and multi-mode `"OpenPod HDMI"` EDIDs (`1080p60-audio`, `720p60-audio`, `xga-1024x768`, `vga-640x480`).
+- Go backend (`main.go`) Phase 2 integration: 1.5-second daemon `/status` polling, dynamic `capabilities.hdmiIn`, `/stream/hdmi.mjpg` streaming proxy, `/api/hdmi/{mode,audio,edid,init}`, and `/api/display/info` `Auto (Match TV)` EDID resolver capped at `1080p60`.
+- Android TV APK (`HdmiAudioPlayer`, `OpenPodService`, `DisplayActivity`, `SettingsOverlay`, `EngineApi`): foreground-gated 48 kHz stereo `AudioTrack` playback, `DisplayManager` attached-TV resolution auto-reporting, D-pad HDMI-IN diagnostics & controls (`Auto`/`Pin`/`Hide`, `Mute`/`Unmute`, `Re-init HDMI-IN`, resolution picker), and WebView `onRenderProcessGone` crash recovery.
+- Conditional HDMI-IN UI controls in `web/index.html`, `web/display.js`, `web/join.html`, and `web/join.js` (shown only when `capabilities.hdmiIn` is true), including one-click **Show HDMI-IN** / clickable **Wired Input** card return from the idle screen after docking or hiding.
 
 ## [1.0.0] - 2026-12-09
 

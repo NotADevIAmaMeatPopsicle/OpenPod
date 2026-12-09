@@ -23,6 +23,7 @@ import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
@@ -42,9 +43,11 @@ public class DisplayActivity extends Activity {
     private LinearLayout splashView;
     private TextView splashStatus;
     private SettingsOverlay settingsOverlay;
+    private final HdmiAudioPlayer hdmiAudioPlayer = new HdmiAudioPlayer();
 
     private volatile boolean pageLoaded = false;
     private volatile boolean stoppedByService = false;
+    private volatile boolean activityForeground = false;
 
     private final BroadcastReceiver stopReceiver = new BroadcastReceiver() {
         @Override
@@ -73,6 +76,30 @@ public class DisplayActivity extends Activity {
                     }
                 });
             }, "openpod-wait").start();
+        }
+    };
+
+    private final Runnable hdmiAudioWatchRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!activityForeground || isFinishing() || isDestroyed()) return;
+            new Thread(() -> {
+                EngineApi.StatusSnapshot snap = EngineApi.fetchStatus();
+                boolean shouldPlay = activityForeground
+                        && snap.running
+                        && snap.hdmiAvailable
+                        && snap.hdmiLocked
+                        && snap.hdmiAudioPresent
+                        && !snap.hdmiAudioMuted
+                        && !"hidden".equals(snap.hdmiMode);
+                hdmiAudioPlayer.setActive(shouldPlay);
+                mainHandler.post(() -> {
+                    if (activityForeground && !isFinishing() && !isDestroyed()) {
+                        mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
+                        mainHandler.postDelayed(hdmiAudioWatchRunnable, 1500);
+                    }
+                });
+            }, "openpod-hdmi-watch").start();
         }
     };
 
@@ -140,6 +167,26 @@ public class DisplayActivity extends Activity {
                     mainHandler.postDelayed(waitEngineRunnable, 600);
                 }
             }
+
+            @Override
+            public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (isFinishing() || isDestroyed()) return true;
+                mainHandler.post(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (webView != null) {
+                        root.removeView(webView);
+                        webView.destroy();
+                    }
+                    pageLoaded = false;
+                    splashView.setVisibility(View.VISIBLE);
+                    splashStatus.setText("Recovering OpenPod display...");
+                    buildWebView();
+                    root.addView(webView, 0, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+                    mainHandler.post(waitEngineRunnable);
+                });
+                return true;
+            }
         });
         webView.setWebChromeClient(new WebChromeClient() {
             @Override
@@ -204,9 +251,20 @@ public class DisplayActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        activityForeground = true;
         stoppedByService = false;
         applyImmersiveFullscreen();
         startForegroundService(new Intent(this, OpenPodService.class).setAction(OpenPodService.ACTION_APP_FOREGROUND));
+        mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
+        mainHandler.post(hdmiAudioWatchRunnable);
+    }
+
+    @Override
+    protected void onPause() {
+        activityForeground = false;
+        mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
+        hdmiAudioPlayer.stop();
+        super.onPause();
     }
 
     @Override
@@ -249,7 +307,10 @@ public class DisplayActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        activityForeground = false;
         mainHandler.removeCallbacks(waitEngineRunnable);
+        mainHandler.removeCallbacks(hdmiAudioWatchRunnable);
+        hdmiAudioPlayer.stop();
         try { unregisterReceiver(stopReceiver); } catch (Exception ignored) {}
         if (webView != null) {
             webView.destroy();

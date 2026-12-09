@@ -24,9 +24,25 @@ public final class EngineApi {
         public final String osLabel;
         public final int clientCount;
         public final boolean hdmiAvailable;
+        public final boolean hdmiLocked;
+        public final int hdmiWidth;
+        public final int hdmiHeight;
+        public final double hdmiFps;
+        public final boolean hdmiAudioPresent;
+        public final int hdmiAudioRate;
+        public final boolean hdmiAudioMuted;
+        public final String hdmiMode;
+        public final String hdmiEdid;
+        public final String hdmiEdidMode;
+        public final int displayWidth;
+        public final int displayHeight;
 
         public StatusSnapshot(boolean running, String pin, String lanIP, String joinUrl,
-                              String roomName, String osLabel, int clientCount, boolean hdmiAvailable) {
+                              String roomName, String osLabel, int clientCount,
+                              boolean hdmiAvailable, boolean hdmiLocked, int hdmiWidth, int hdmiHeight,
+                              double hdmiFps, boolean hdmiAudioPresent, int hdmiAudioRate,
+                              boolean hdmiAudioMuted, String hdmiMode, String hdmiEdid,
+                              String hdmiEdidMode, int displayWidth, int displayHeight) {
             this.running = running;
             this.pin = pin;
             this.lanIP = lanIP;
@@ -35,10 +51,23 @@ public final class EngineApi {
             this.osLabel = osLabel;
             this.clientCount = clientCount;
             this.hdmiAvailable = hdmiAvailable;
+            this.hdmiLocked = hdmiLocked;
+            this.hdmiWidth = hdmiWidth;
+            this.hdmiHeight = hdmiHeight;
+            this.hdmiFps = hdmiFps;
+            this.hdmiAudioPresent = hdmiAudioPresent;
+            this.hdmiAudioRate = hdmiAudioRate;
+            this.hdmiAudioMuted = hdmiAudioMuted;
+            this.hdmiMode = hdmiMode;
+            this.hdmiEdid = hdmiEdid;
+            this.hdmiEdidMode = hdmiEdidMode;
+            this.displayWidth = displayWidth;
+            this.displayHeight = displayHeight;
         }
 
         public static StatusSnapshot offline() {
-            return new StatusSnapshot(false, "----", "Offline", "", "", "Android 15", 0, false);
+            return new StatusSnapshot(false, "----", "Offline", "", "", "Android 15", 0,
+                    false, false, 0, 0, 0.0, false, 0, false, "auto", "1080p60-audio", "auto", 0, 0);
         }
     }
 
@@ -64,7 +93,19 @@ public final class EngineApi {
                     cfg != null ? cfg.optString("roomName", "OpenPod TV") : "OpenPod TV",
                     obj.optString("os", "Android 15 (SP8096)"),
                     clients != null ? clients.length() : 0,
-                    hdmi != null && hdmi.optBoolean("available", false)
+                    hdmi != null && hdmi.optBoolean("available", false),
+                    hdmi != null && hdmi.optBoolean("locked", false),
+                    hdmi != null ? hdmi.optInt("width", 0) : 0,
+                    hdmi != null ? hdmi.optInt("height", 0) : 0,
+                    hdmi != null ? hdmi.optDouble("fps", 0.0) : 0.0,
+                    hdmi != null && hdmi.optBoolean("audioPresent", false),
+                    hdmi != null ? hdmi.optInt("audioRate", 0) : 0,
+                    hdmi != null && hdmi.optBoolean("audioMuted", false),
+                    hdmi != null ? hdmi.optString("mode", "auto") : "auto",
+                    hdmi != null ? hdmi.optString("edid", "1080p60-audio") : "1080p60-audio",
+                    hdmi != null ? hdmi.optString("edidMode", "auto") : "auto",
+                    hdmi != null ? hdmi.optInt("displayWidth", 0) : 0,
+                    hdmi != null ? hdmi.optInt("displayHeight", 0) : 0
             );
         } catch (Exception ignored) {
             return StatusSnapshot.offline();
@@ -96,6 +137,52 @@ public final class EngineApi {
             if (conn != null) conn.disconnect();
         }
         return null;
+    }
+
+    public static String setHdmiMode(String mode) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("mode", mode);
+            return postJson("/api/hdmi/mode", obj);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static String setHdmiAudioMuted(boolean muted) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("muted", muted);
+            return postJson("/api/hdmi/audio", obj);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static String setHdmiEdid(String profile) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("profile", profile);
+            return postJson("/api/hdmi/edid", obj);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    public static String reinitHdmi() {
+        return postJson("/api/hdmi/init", null);
+    }
+
+    public static String reportDisplayInfo(int width, int height, String name) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("width", width);
+            obj.put("height", height);
+            obj.put("name", name != null ? name : "");
+            return postJson("/api/display/info", obj);
+        } catch (Exception ignored) {
+            return null;
+        }
     }
 
     private static String readAll(HttpURLConnection conn) throws Exception {

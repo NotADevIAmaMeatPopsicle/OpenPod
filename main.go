@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -12,15 +13,19 @@ import (
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 )
@@ -63,32 +68,46 @@ type Peer struct {
 }
 
 type HDMIStatus struct {
-	Available    bool   `json:"available"`
-	Locked       bool   `json:"locked"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	AudioPresent bool   `json:"audioPresent"`
-	AudioRate    int    `json:"audioRate"`
-	AudioMuted   bool   `json:"audioMuted"`
-	Mode         string `json:"mode"`
+	Available     bool    `json:"available"`
+	Locked        bool    `json:"locked"`
+	Width         int     `json:"width"`
+	Height        int     `json:"height"`
+	FPS           float64 `json:"fps"`
+	AudioPresent  bool    `json:"audioPresent"`
+	AudioRate     int     `json:"audioRate"`
+	AudioMuted    bool    `json:"audioMuted"`
+	Mode          string  `json:"mode"`
+	EDID          string  `json:"edid"`
+	EDIDMode      string  `json:"edidMode"`
+	DisplayWidth  int     `json:"displayWidth"`
+	DisplayHeight int     `json:"displayHeight"`
+	ShowSeq       int     `json:"showSeq"`
 }
 
 type Hub struct {
-	mu      sync.RWMutex
-	certMu  sync.RWMutex
-	pin     string
-	cfg     Config
-	cfgPath string
-	dataDir string
-	tlsCert *tls.Certificate
-	peers   map[string]*Peer
-	cal     *CalendarManager
-	mqtt    *MQTTBridge
-	lanIP   string
-	host    string
-	osLabel string
-	httpAdr string
-	tlsAdr  string
+	mu            sync.RWMutex
+	certMu        sync.RWMutex
+	pin           string
+	cfg           Config
+	cfgPath       string
+	dataDir       string
+	tlsCert       *tls.Certificate
+	peers         map[string]*Peer
+	cal           *CalendarManager
+	mqtt          *MQTTBridge
+	lanIP         string
+	host          string
+	osLabel       string
+	httpAdr       string
+	tlsAdr        string
+	hdmiURL       string
+	hdmi          HDMIStatus
+	hdmiMuted     bool
+	displayWidth  int
+	displayHeight int
+	displayName   string
+	lastEDIDSync  time.Time
+	hdmiShowSeq   int
 }
 
 func randomPIN() string {
@@ -169,6 +188,47 @@ func (h *Hub) saveConfigLocked() {
 	}
 }
 
+func isConcreteEDIDProfile(p string) bool {
+	return p == "1080p60-audio" || p == "720p60-audio" || p == "xga-1024x768" || p == "vga-640x480"
+}
+
+func (h *Hub) resolveDesiredEDIDLocked() string {
+	if isConcreteEDIDProfile(h.cfg.EDIDProfile) {
+		return h.cfg.EDIDProfile
+	}
+	w, ht := h.displayWidth, h.displayHeight
+	if w <= 0 || ht <= 0 {
+		return "1080p60-audio"
+	}
+	if w >= 1920 && ht >= 1080 {
+		return "1080p60-audio"
+	}
+	if w >= 1280 && ht >= 720 {
+		return "720p60-audio"
+	}
+	if w >= 1024 && ht >= 768 {
+		return "xga-1024x768"
+	}
+	return "vga-640x480"
+}
+
+func (h *Hub) applyEDIDProfile(ctx context.Context, prof string) error {
+	h.mu.Lock()
+	h.lastEDIDSync = time.Now()
+	urlStr := h.hdmiURL + "/edid?profile=" + url.QueryEscape(prof)
+	h.mu.Unlock()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, urlStr, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := (&http.Client{Timeout: 3 * time.Second}).Do(req)
+	if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	return nil
+}
+
 func (h *Hub) statePayloadLocked() map[string]any {
 	clients := make([]*Peer, 0)
 	for _, p := range h.peers {
@@ -176,12 +236,26 @@ func (h *Hub) statePayloadLocked() map[string]any {
 			clients = append(clients, p)
 		}
 	}
-	hdmiSt := HDMIStatus{
-		Available:  false,
-		Locked:     false,
-		AudioMuted: true,
-		Mode:       h.cfg.HDMIMode,
+	hdmiSt := h.hdmi
+	if h.cfg.HDMIMode == "persistent" {
+		hdmiSt.Mode = "pinned"
+	} else if h.cfg.HDMIMode != "" {
+		hdmiSt.Mode = h.cfg.HDMIMode
+	} else {
+		hdmiSt.Mode = "auto"
 	}
+	edidMode := h.cfg.EDIDProfile
+	if edidMode == "" || (!isConcreteEDIDProfile(edidMode) && edidMode != "auto") {
+		edidMode = "auto"
+	}
+	hdmiSt.EDIDMode = edidMode
+	if hdmiSt.EDID == "" {
+		hdmiSt.EDID = h.resolveDesiredEDIDLocked()
+	}
+	hdmiSt.DisplayWidth = h.displayWidth
+	hdmiSt.DisplayHeight = h.displayHeight
+	hdmiSt.AudioMuted = h.hdmiMuted
+	hdmiSt.ShowSeq = h.hdmiShowSeq
 	return map[string]any{
 		"type":      "state",
 		"pin":       h.pin,
@@ -199,7 +273,7 @@ func (h *Hub) statePayloadLocked() map[string]any {
 			"signage":  true,
 			"calendar": true,
 			"mqtt":     true,
-			"hdmiIn":   false,
+			"hdmiIn":   hdmiSt.Available,
 		},
 		"timestamp": time.Now().Unix(),
 	}
@@ -560,8 +634,248 @@ func (h *Hub) handleAPI(w http.ResponseWriter, r *http.Request) {
 		h.mu.RUnlock()
 		_ = json.NewEncoder(w).Encode(cfg)
 
+	case "/api/hdmi/mode":
+		if r.Method == http.MethodPost {
+			var body struct {
+				Mode string `json:"mode"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
+				m := strings.ToLower(strings.TrimSpace(body.Mode))
+				if m == "persistent" {
+					m = "pinned"
+				}
+				if m == "auto" || m == "pinned" || m == "hidden" {
+					h.mu.Lock()
+					h.cfg.HDMIMode = m
+					if m == "auto" || m == "pinned" {
+						h.hdmiShowSeq++
+					}
+					h.saveConfigLocked()
+					h.mu.Unlock()
+					h.broadcastState()
+				}
+			}
+		}
+		h.mu.RLock()
+		mode := h.cfg.HDMIMode
+		h.mu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "mode": mode})
+
+	case "/api/hdmi/audio":
+		qMute := r.URL.Query().Get("mute")
+		if qMute == "1" || qMute == "true" || qMute == "0" || qMute == "false" {
+			h.mu.Lock()
+			h.hdmiMuted = (qMute == "1" || qMute == "true")
+			h.mu.Unlock()
+			h.broadcastState()
+		} else if r.Method == http.MethodPost {
+			var body struct {
+				Muted *bool `json:"muted"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.Muted != nil {
+				h.mu.Lock()
+				h.hdmiMuted = *body.Muted
+				h.mu.Unlock()
+				h.broadcastState()
+			}
+		}
+		h.mu.RLock()
+		muted := h.hdmiMuted
+		h.mu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "muted": muted})
+
+	case "/api/display/info":
+		if r.Method == http.MethodPost {
+			var body struct {
+				Width  int    `json:"width"`
+				Height int    `json:"height"`
+				Name   string `json:"name"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err == nil && body.Width > 0 && body.Height > 0 {
+				var needApply string
+				var changed bool
+				h.mu.Lock()
+				if body.Width != h.displayWidth || body.Height != h.displayHeight || body.Name != h.displayName {
+					changed = true
+				}
+				h.displayWidth = body.Width
+				h.displayHeight = body.Height
+				h.displayName = body.Name
+				desired := h.resolveDesiredEDIDLocked()
+				if h.cfg.EDIDProfile == "" || h.cfg.EDIDProfile == "auto" {
+					if h.hdmi.Available && h.hdmi.EDID != desired {
+						needApply = desired
+					}
+				}
+				h.mu.Unlock()
+				if needApply != "" {
+					if err := h.applyEDIDProfile(r.Context(), needApply); err != nil {
+						log.Printf("Auto EDID switch (%s) failed: %v", needApply, err)
+					}
+				}
+				if changed || needApply != "" {
+					h.broadcastState()
+				}
+			}
+		}
+		h.mu.RLock()
+		dw, dh, dn := h.displayWidth, h.displayHeight, h.displayName
+		desired := h.resolveDesiredEDIDLocked()
+		h.mu.RUnlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "width": dw, "height": dh, "name": dn, "desiredEdid": desired})
+
+	case "/api/hdmi/edid":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			Profile string `json:"profile"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			http.Error(w, "bad json", http.StatusBadRequest)
+			return
+		}
+		prof := strings.TrimSpace(body.Profile)
+		if prof != "auto" && !isConcreteEDIDProfile(prof) {
+			http.Error(w, "invalid edid profile", http.StatusBadRequest)
+			return
+		}
+		h.mu.Lock()
+		h.cfg.EDIDProfile = prof
+		h.saveConfigLocked()
+		desired := h.resolveDesiredEDIDLocked()
+		avail := h.hdmi.Available
+		curEDID := h.hdmi.EDID
+		h.mu.Unlock()
+		if avail && (prof != "auto" || curEDID != desired) {
+			if err := h.applyEDIDProfile(r.Context(), desired); err != nil {
+				http.Error(w, err.Error(), http.StatusBadGateway)
+				return
+			}
+		}
+		h.broadcastState()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "edidMode": prof, "profile": desired})
+
+	case "/api/hdmi/init":
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, h.hdmiURL+"/reinit", nil)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		resp, err := (&http.Client{Timeout: 4 * time.Second}).Do(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		resp.Body.Close()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true})
+
 	default:
 		http.NotFound(w, r)
+	}
+}
+
+func (h *Hub) pollHDMILoop() {
+	client := &http.Client{Timeout: 1200 * time.Millisecond}
+	ticker := time.NewTicker(1500 * time.Millisecond)
+	defer ticker.Stop()
+
+	pollOnce := func() {
+		var next HDMIStatus
+		resp, err := client.Get(h.hdmiURL + "/status")
+		if err == nil {
+			if resp.StatusCode == http.StatusOK {
+				_ = json.NewDecoder(resp.Body).Decode(&next)
+			}
+			resp.Body.Close()
+		}
+
+		var syncProfile string
+		h.mu.Lock()
+		prev := h.hdmi
+		changed := next.Available != prev.Available ||
+			next.Locked != prev.Locked ||
+			next.Width != prev.Width ||
+			next.Height != prev.Height ||
+			next.AudioPresent != prev.AudioPresent ||
+			next.AudioRate != prev.AudioRate ||
+			next.EDID != prev.EDID ||
+			math.Abs(next.FPS-prev.FPS) >= 1.0
+		h.hdmi = next
+		desired := h.resolveDesiredEDIDLocked()
+		if next.Available && next.EDID != "" && next.EDID != desired && time.Since(h.lastEDIDSync) > 5*time.Second {
+			syncProfile = desired
+		}
+		h.mu.Unlock()
+		if syncProfile != "" {
+			if err := h.applyEDIDProfile(context.Background(), syncProfile); err != nil {
+				log.Printf("HDMI EDID sync (%s) error: %v", syncProfile, err)
+			}
+		}
+		if changed {
+			h.broadcastState()
+		}
+	}
+
+	pollOnce()
+	for range ticker.C {
+		pollOnce()
+	}
+}
+
+func (h *Hub) handleHDMIStream(w http.ResponseWriter, r *http.Request) {
+	streamClient := &http.Client{
+		Transport: &http.Transport{
+			DialContext: (&net.Dialer{Timeout: 2 * time.Second}).DialContext,
+		},
+	}
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, h.hdmiURL+"/stream.mjpg", nil)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	resp, err := streamClient.Do(req)
+	if err != nil {
+		http.Error(w, "HDMI daemon unavailable", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+
+	ct := resp.Header.Get("Content-Type")
+	if ct == "" {
+		ct = "multipart/x-mixed-replace; boundary=frame"
+	}
+	w.Header().Set("Content-Type", ct)
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(resp.StatusCode)
+
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+
+	buf := make([]byte, 32*1024)
+	for {
+		n, rerr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, werr := w.Write(buf[:n]); werr != nil {
+				return
+			}
+			if flusher != nil {
+				flusher.Flush()
+			}
+		}
+		if rerr != nil {
+			if rerr != io.EOF {
+				return
+			}
+			return
+		}
 	}
 }
 
@@ -670,6 +984,11 @@ func main() {
 	}
 	cfgPath := filepath.Join(dataDir, "config.json")
 
+	hdmiDaemon := os.Getenv("OPENPOD_HDMI_DAEMON")
+	if hdmiDaemon == "" {
+		hdmiDaemon = "http://127.0.0.1:8085"
+	}
+
 	hub := &Hub{
 		pin: randomPIN(),
 		cfg: Config{
@@ -677,8 +996,8 @@ func main() {
 			SignageURL:     *signage,
 			SignageIdleSec: *signageSec,
 			CalendarURL:    *calURL,
-			HDMIMode:       "persistent",
-			EDIDProfile:    "1080p60-audio",
+			HDMIMode:       "auto",
+			EDIDProfile:    "auto",
 			MQTTBroker:     *mqttBroker,
 		},
 		cfgPath: cfgPath,
@@ -689,6 +1008,7 @@ func main() {
 		osLabel: detectOSLabel(),
 		httpAdr: *httpAddr,
 		tlsAdr:  *tlsAddr,
+		hdmiURL: strings.TrimRight(hdmiDaemon, "/"),
 	}
 	hub.loadConfig()
 	if initCert, err := ensureSelfSignedCert(lanIP, dataDir); err == nil {
@@ -704,6 +1024,7 @@ func main() {
 	}
 
 	hub.cal.StartLoop(hub.broadcastState)
+	go hub.pollHDMILoop()
 
 	subFS, err := fs.Sub(webFS, "web")
 	if err != nil {
@@ -714,6 +1035,7 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/ws", hub.handleWS)
 	mux.HandleFunc("/api/", hub.handleAPI)
+	mux.HandleFunc("/stream/hdmi.mjpg", hub.handleHDMIStream)
 	mux.Handle("/", fileSrv)
 
 	log.Printf("OpenPod (%s) starting on http://%s%s and https://%s%s", hub.osLabel, lanIP, *httpAddr, lanIP, *tlsAddr)
